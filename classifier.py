@@ -106,12 +106,42 @@ class Trainer:
 # takes when we get to that point
 
 
+class TorchClassifier():
+    """Wraps an nn.Module (LR / FFNN / CNN) + Trainer behind the Classifier interface."""
+
+    def __init__(self, network: nn.Module, trainer: Trainer, name: str):
+        self.network = network
+        self.trainer = trainer
+        self.name = name
+
+    def fit(self, train, val=None):
+        self.trainer.fit(self.network, train, val)
+        return self
+
+    def predict_proba(self, data):
+        self.network.eval()
+        probs = []
+        with torch.no_grad():
+            for xb, _ in DataLoader(data, batch_size=256, shuffle=False):
+                probs.append(torch.softmax(self.network(xb), dim=1))
+        return torch.cat(probs).numpy()
+
+    def n_params(self):
+        gaaah = 0
+        for p in self.network.parameters():
+            if p.requires_grad:
+                gaaah += p.numel()
+        return gaaah
+
+
+
 
 
 if __name__ == "__main__":
     from config import set_seed
     from GravitySpyLoader import GravitySpyData, build_datasets, class_weights
     from Networks import LogisticRegressionNet
+    from sklearn.metrics import balanced_accuracy_score, f1_score
 
     config = Config(views=("1.0",), pool=4, epochs=30, lr=1e-3, weight_decay=1e-4)
     set_seed(config.seed)
@@ -120,13 +150,21 @@ if __name__ == "__main__":
     train, val, test = build_datasets(data, flat=True, pool=config.pool)
     w = class_weights(train.y.numpy())
 
-    model = LogisticRegressionNet(n_features=train.x.shape[1])
-    trainer = Trainer(config, class_weights=w, optimizer="adam") # optimizer="sgd" doesnt work yet see:: AttributeError: 'NoneType' object has no attribute'zero_grad'
-    trainer.fit(model, train, val)
+    #model = LogisticRegressionNet(n_features=train.x.shape[1])
+    #trainer = Trainer(config, class_weights=w, optimizer="adam") # optimizer="sgd" doesnt work yet see:: AttributeError: 'NoneType' object has no attribute'zero_grad'
+    #trainer.fit(model, train, val)
 
-    print(f"best epoch: {trainer.best_epoch}")
-    print(f"val loss per epoch: {trainer.history["val_loss"]}")
-    print(f"val acc per epoch: {trainer.history["val_acc"]}")
+    #print(f"best epoch: {trainer.best_epoch}")
+    #print(f"val loss per epoch: {trainer.history["val_loss"]}")
+    #print(f"val acc per epoch: {trainer.history["val_acc"]}")
+
+
+    model = TorchClassifier(LogisticRegressionNet(n_features=train.x.shape[1]), Trainer(config, class_weights=w), name="LR (torch)")
+    y_va = val.y.numpy()
+    model.fit(train, val)
+    pred = model.predict_proba(val)
+    predator_max = pred.argmax(axis=1)
+    print(f"{model.name} val acc {(predator_max == y_va).mean():.3}, balanced acc {balanced_accuracy_score(y_va, predator_max):.3}, macro-F1 {f1_score(y_va, predator_max, average='macro'):.3}, size {model.n_params()}")
 
 
 
@@ -168,6 +206,14 @@ epoch 30: train loss 0.0626435424215697, val loss 0.6733562572966231, val acc 0.
 best epoch: 10
 val loss per epoch: [1.0864953021800265, 0.8365305653024228, 0.7313522249587039, 0.689999872775788, 0.65026376957589, 0.6317625338980493, 0.617967342011472, 0.6045345772073624, 0.621425742494299, 0.592406180665848, 0.606090325294657, 0.6190989518672861, 0.6000808022884613, 0.6186495438027889, 0.6048692340039192, 0.6461512894326068, 0.6146417926220183, 0.6095401427086363, 0.6314582701946827, 0.6308781453396411, 0.6382288018693315, 0.6586964703620748, 0.6555174348709432, 0.645235625530811, 0.6526250736764136, 0.6446199419143352, 0.6622765631371356, 0.6645976699666774, 0.6769564401342514, 0.6733562572966231]
 val acc per epoch: [0.8417021276595744, 0.8238297872340425, 0.8834042553191489, 0.8782978723404256, 0.8774468085106383, 0.8910638297872341, 0.8817021276595745, 0.9012765957446809, 0.8995744680851064, 0.8987234042553192, 0.9046808510638298, 0.8868085106382979, 0.9055319148936171, 0.9055319148936171, 0.9097872340425532, 0.902127659574468, 0.9072340425531915, 0.9097872340425532, 0.9072340425531915, 0.9029787234042553, 0.9080851063829787, 0.9072340425531915,0.9063829787234042, 0.9063829787234042, 0.9097872340425532, 0.9080851063829787, 0.9038297872340425, 0.9097872340425532, 0.9063829787234042, 0.902127659574468]
+
+
+# working version from the torch classifier, stuff ofc the same as the previous
+❯ python3 classifier.py
+LR (torch) val acc 0.899, balanced acc 0.861, macro-F1 0.853, size 32362
+
+
+
 
 
 """
