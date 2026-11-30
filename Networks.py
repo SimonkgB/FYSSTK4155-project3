@@ -1,5 +1,6 @@
 import torch
 from torch import nn
+from typing import cast
 
 from config import N_CLASSES
 from transforms import Standardize, AvgPoolFlatten
@@ -58,15 +59,11 @@ class FFNN(nn.Module):
 
 
 
-
-# Next: make the CNN and the 2d conv and activation block
-
-
-class CNN(nn.Module):
-    """Conv2d -> (BatchNorm) -> activation -> MaxPool. Halves H and W when pool=2."""
-
+# separate outh the Conv. part of the CNN
+class ConvBlock(nn.Module):
+    """..."""
     def __init__(self, in_ch: int, out_ch: int, kernel: int = 3,
-                 activation: str = "relu", batch_norm: bool = True, pool: int = 2):
+        activation: str = "relu", batch_norm: bool = True, pool: int = 2):
         super().__init__()
         layers: list[nn.Module] = [nn.Conv2d(in_ch, out_ch, kernel, padding=kernel // 2,
                                              bias=not batch_norm)]
@@ -80,6 +77,31 @@ class CNN(nn.Module):
         return self.block(x)
 
 
+class CNN(nn.Module):
+    """CNN for (B, C, 140, 170) input. in_channels=1: one view;
+    in_channels=4: the views stacked as channels (early fusion)."""
+
+    def __init__(self, in_channels: int = 1, channels: tuple[int, ...] = (16, 32, 64),
+activation: str = "relu", dropout: float = 0.3, n_classes: int = N_CLASSES):
+        super().__init__()
+        blocks = []
+        in_ch = in_channels
+        for out_ch in channels:
+            blocks.append(ConvBlock(in_ch, out_ch, activation=activation))
+            in_ch = out_ch
+        self.conv = nn.Sequential(*blocks)
+        self.gap = nn.AdaptiveAvgPool2d(1)
+        self.out_dim = channels[-1]
+        self.head: nn.Module = nn.Sequential(nn.Dropout(dropout),
+                                             nn.Linear(self.out_dim, n_classes))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.gap(self.conv(x))
+        x = torch.flatten(x, 1)
+        return self.head(x)
+
+
+
 
 # plan for tmrw
 # create a class for running multiple CNN in parallel one for each 4 time windows
@@ -88,6 +110,29 @@ class CNN(nn.Module):
 # stacking, im more favorabe to stacking, but we do both cuz lelz
 
 
+
+
+class MultiViewCNN(nn.Module):
+    """Parallel branches, one CNN feature per window"""
+    def __init__(self, n_views: int = 4, channels: tuple[int, ...] = (16, 32, 64),
+                activation: str = "relu", dropout: float = 0.3, n_classes: int = N_CLASSES):
+        super().__init__()
+        self.n_views = n_views
+        branches = []
+        for _ in range(n_views):
+            b = CNN(in_channels=1, channels=channels, activation=activation)
+            b.head = nn.Identity()
+            branches.append(b)
+        self.branches = nn.ModuleList(branches)
+        self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(n_views * channels[-1], n_classes))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        feats = []
+        for v in range(self.n_views):
+            branch = cast(CNN, self.branches[v])
+            feats.append(branch(x[:, v:v + 1]))
+        z = torch.cat(feats, dim=1)
+        return self.head(z)
 
 
 
@@ -169,24 +214,22 @@ def skibedi():
     return model
 
 
-
-
-def på_skibedi():
+def på_skibedi_multi():
     import numpy as np
     from torch.utils.data import DataLoader, TensorDataset
     from sklearn.metrics import balanced_accuracy_score
-    from config import Config, set_seed
+    from config import Config, set_seed, DURATIONS
     from GravitySpyLoader import GravitySpyData
 
     set_seed(2026)
-    data = GravitySpyData(Config(views=("1.0",)))
+    data = GravitySpyData(Config(views=DURATIONS))      # all 4 windows: (N, 4, 140, 170)
     data.load()
     X_tr, y_tr = data.split("train")
     X_va, y_va = data.split("validation")
 
     X_tr_t = torch.from_numpy(X_tr)
     X_va_t = torch.from_numpy(X_va)
-    standard = Standardize().fit(X_tr_t)
+    standard = Standardize().fit(X_tr_t)                # one mean/std per view, from train only
     x_tr = standard(X_tr_t)
     x_va = standard(X_va_t)
     t_tr = torch.from_numpy(y_tr)
@@ -194,8 +237,7 @@ def på_skibedi():
     counts = np.bincount(y_tr)
     w = torch.tensor(len(y_tr) / (N_CLASSES * counts), dtype=torch.float32)
 
-    model = nn.Sequential(CNN(in_ch=1, out_ch=16, kernel=3, activation="relu"),
-        nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(16, N_CLASSES))
+    model = MultiViewCNN(n_views=4, channels=(16, 32, 64))
 
     loss_fn = nn.CrossEntropyLoss(weight=w)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-4)
@@ -222,11 +264,7 @@ def på_skibedi():
         print(f"epoch {epoch}: train loss {total / len(y_tr)}, val acc {acc}, val balanced acc {bacc}\n")
     return model
 
-
-
-
-# the original skibedi or as i would like to call it SKi(e)mbedid has now been superceeded by classifier.py test
-
+# next we have to add the late fusion ensambles to actually test this full thingy
 
 
 
@@ -251,10 +289,10 @@ def shapes():
 
 
 if __name__ == "__main__":
-    print(1)
+    #print(1)
     #skibedi()
     #shapes()
-    # på_skibedi()
+    på_skibedi_multi()
 
 
 
@@ -296,4 +334,47 @@ epoch 12: train loss 2.329, val acc 0.481, val balanced acc 0.283  (11 s)
 epoch 13: train loss 2.294, val acc 0.465, val balanced acc 0.280  (11 s)
 epoch 14: train loss 2.280, val acc 0.472, val balanced acc 0.299  (10 s)
 epoch 15: train loss 2.263, val acc 0.507, val balanced acc 0.306  (11 s)
+"""
+
+
+
+
+
+
+
+
+
+"""
+# CNN multi, shit measure, but the run works xd
+❯ python3 Networks.py
+epoch 0: train loss 2.333903578932477, val acc 0.48425531914893616, val balanced acc 0.3540648308470508
+
+epoch 1: train loss 1.8395439508045595, val acc 0.4, val balanced acc 0.4280176767990861
+
+epoch 2: train loss 1.6029559403128166, val acc 0.6885106382978723, val balanced acc 0.5340989831211238
+
+epoch 3: train loss 1.3946057508252623, val acc 0.7608510638297873, val balanced acc 0.6392132600063594
+
+epoch 4: train loss 1.2369105783119643, val acc 0.7617021276595745, val balanced acc 0.5821606808752837
+
+epoch 5: train loss 1.1424788146834246, val acc 0.7855319148936171, val balanced acc 0.6956911179437183
+
+epoch 6: train loss 1.0395578334723417, val acc 0.811063829787234, val balanced acc 0.6960289980286963
+
+epoch 7: train loss 1.0212670231075192, val acc 0.7685106382978724, val balanced acc 0.6909701982482469
+
+epoch 8: train loss 0.9371883260672927, val acc 0.8017021276595745, val balanced acc 0.7035511953697923
+
+epoch 9: train loss 0.8602526327050691, val acc 0.8374468085106384, val balanced acc 0.7556978143834313
+
+epoch 10: train loss 0.8449897948411526, val acc 0.828936170212766, val balanced acc 0.748179639165789
+
+epoch 11: train loss 0.8254074259994448, val acc 0.8093617021276596, val balanced acc 0.7426974087774397
+
+epoch 12: train loss 0.7851759228532472, val acc 0.8374468085106384, val balanced acc 0.8062441750068732
+
+epoch 13: train loss 0.7638980082939544, val acc 0.8451063829787234, val balanced acc 0.7878131071793958
+
+epoch 14: train loss 0.7036431555905708, val acc 0.8442553191489361, val balanced acc 0.8041890055968526
+
 """
