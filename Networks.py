@@ -81,6 +81,21 @@ class CNN(nn.Module):
 
 
 
+# plan for tmrw
+# create a class for running multiple CNN in parallel one for each 4 time windows
+# we argue that doing so will create a better model, but we are not perfectly sure, but it should be somewhat simple
+# when this is done, we also need to verify the results by testing both softvoting and
+# stacking, im more favorabe to stacking, but we do both cuz lelz
+
+
+
+
+
+
+
+
+
+
 def skibedi():
     import numpy as np
     from torch.utils.data import DataLoader, TensorDataset
