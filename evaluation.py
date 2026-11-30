@@ -15,7 +15,7 @@ class Metrics:
         self.labels = np.arange(self.n_classes)
         self.class_names = class_names or [str(k) for k in self.labels]
 
-    def accuracy(self):
+    def accuracy(self) -> tuple[float, float]:
         """accuracy, standard error"""
         n = len(self.y_true)
         p = float((self.y_pred == self.y_true).mean())
@@ -39,7 +39,7 @@ class Metrics:
             norm = None
         return confusion_matrix(self.y_true, self.y_pred, labels=self.labels, normalize=norm)
 
-    def per_class_report(self):
+    def per_class_report(self) -> pd.DataFrame:
         """precision, recall, F1, support per class."""
         p, r, f, s = precision_recall_fscore_support(self.y_true, self.y_pred, labels=self.labels, zero_division=0)
         return pd.DataFrame({"precision": p, "recall": r, "f1": f, "support": s}, index=self.class_names)
@@ -56,7 +56,7 @@ class Metrics:
         auc["macro"] = float(np.nanmean(list(auc.values())))
         return auc
 
-    def log_loss(self):
+    def log_loss(self) -> float:
         """Mean cross entropy"""
         p = np.clip(self.proba, 1e-12, 1.0)
         p = p / p.sum(axis=1, keepdims=True)
