@@ -1,5 +1,15 @@
 import numpy as np
 from GravitySpyLoader import GlitchDataset
+from config import N_CLASSES
+from sklearn.linear_model import LogisticRegression
+
+
+"""
+i have not defined the type of all variables (as i have been trying to do throught this project), due
+to limited time on my side, ill add them once im done, with all the code, or auto annotate script
+magiclly starts working again xd
+"""
+
 
 
 def member_data(data: GlitchDataset, view) -> GlitchDataset:
@@ -52,6 +62,48 @@ class SoftVoting():
 
 
 
+class Stacking():
+    def __init__(self, members, views):
+        self.members = members
+        meta_model = LogisticRegression(C=1.0, class_weight="balanced", max_iter=2000) # we could change this, but i belive this is quite optimal already
+        self.meta_model = meta_model
+        self.views = [None] * len(members)
+        if views is not None:
+            self.views = list(views)
+        self.name = "stacking"
+
+    def meta_features(self, data: GlitchDataset):
+        feats = []
+        for member, view in zip(self.members, self.views):
+            p = member.predict_proba(member_data(data, view))
+            feats.append(np.log(np.clip(p, 1e-7, 1.0)))
+        return np.concatenate(feats, axis=1)
+
+    def fit(self, _train , val):
+        """Fit the meta-model on meta_features(val)"""
+        self.meta_model.fit(self.meta_features(val), val.y.numpy())
+        return self
+
+    def predict_proba(self, data):
+        Z = self.meta_features(data)
+        p = self.meta_model.predict_proba(Z)
+        out = np.zeros((len(Z), N_CLASSES))
+        out[:, self.meta_model.classes_] = p
+        return out
+
+    def n_params(self):
+        meta = self.meta_model
+        total = int(np.size(meta.coef_) + np.size(meta.intercept_))
+        for member in self.members:
+            total += member.n_params()
+        return total
+
+
+
+
+
+
+
 
 
 if __name__ == "__main__":
@@ -61,7 +113,7 @@ if __name__ == "__main__":
     from Networks import CNN
     from evaluation import Metrics
 
-    config = Config(views=DURATIONS, epochs=15, lr=1e-3, weight_decay=1e-4)
+    config = Config(views=DURATIONS, epochs=10, lr=1e-3, weight_decay=1e-4)
     set_seed(config.seed)
     data = GravitySpyData(config)
     data.load()
@@ -83,6 +135,16 @@ if __name__ == "__main__":
     m = Metrics(y_va, vote.predict_proba(val))
     print(f"soft voting: macro-F1 {m.macro_f1():.3}, balanced acc {m.balanced_accuracy():.3}")
     print("error correlation between windows\n", vote.error_correlation(val))
+
+    stack = Stacking(members, views=views).fit(train, val)
+    m = Metrics(y_va, stack.predict_proba(val))
+    print(f"stacking: macro-F1 {m.macro_f1():.3}")
+
+
+# this shows us next we have to do is to actually use the hyperparameters search class to choose the best params overall, no
+# test except the specific one, includes it
+
+
 
 
 
@@ -159,4 +221,20 @@ error correlation between windows:
  [0.64839913 1.         0.60992387 0.50420231]
  [0.53146637 0.60992387 1.         0.69035381]
  [0.42008711 0.50420231 0.69035381 1.        ]]
+# added the current stacking method with the set hyperparameters
+/home/simon/Desktop/School/semester9/FYS-STK4155/projects/FYSSTK4155-project3/.venv/lib/python3.14/site-packages/sklearn/linear_model/_logistic.py:599: ConvergenceWarning: lbfgs failed to converge after 2000 iteration(s) (status=1):
+STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT
+
+Increase the number of iterations to improve the convergence (max_iter=2000).
+You might also want to scale the data as shown in:
+    https://scikit-learn.org/stable/modules/preprocessing.html
+Please also refer to the documentation for alternative solver options:
+    https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression
+  n_iter_i = _check_optimize_result(
+stacking (optimistic, meta-model fitted on val): macro-F1 0.938
+
 """
+
+
+
+

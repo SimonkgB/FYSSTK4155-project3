@@ -66,7 +66,7 @@ class ConvBlock(nn.Module):
         activation: str = "relu", batch_norm: bool = True, pool: int = 2):
         super().__init__()
         layers: list[nn.Module] = [nn.Conv2d(in_ch, out_ch, kernel, padding=kernel // 2,
-                                             bias=not batch_norm)]
+                                bias=not batch_norm)]
         if batch_norm:
             layers.append(nn.BatchNorm2d(out_ch))
         layers.append(make_activation(activation))
