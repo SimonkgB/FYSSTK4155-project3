@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import confusion_matrix, f1_score, log_loss, precision_recall_fscore_support, roc_auc_score
 
-
+from GravitySpyLoader import GlitchDataset
 
 
 class Metrics:
@@ -62,12 +62,11 @@ class Metrics:
         p = p / p.sum(axis=1, keepdims=True)
         return float(log_loss(self.y_true, p, labels=self.labels))
 
-# for most of these there exist packs t ouse
-
-
-def summary(self):
-        # returns a print of all or the relevant metrics in one in one callable, for simplicity
-    return ...
+    def summary(self) -> dict[str, float]:
+        """The headline numbers for the comparison talbe"""
+        acc, se = self.accuracy()
+        return {"accuracy": acc, "accuracy_se": se, "balanced_accuracy": self.balanced_accuracy(),
+                        "macro_f1": self.macro_f1(), "roc_auc_macro": self.roc_auc()["macro"], "log_loss": self.log_loss()}
 
 
 
@@ -75,31 +74,240 @@ def summary(self):
 # whatever hyperparameter search should prob be in here aswell
 
 
+class HyperparameterSearch:
+    def __init__(self, build, grid: dict[str, list], score: str = "macro_f1", seed: int = 2026):
+        self.build = build
+        self.grid = grid
+        self.score = score
+        self.seed = seed
+        self.results: list[dict] = []
+        self.best_params: dict | None = None
+        self.best_model = None
 
+    def run(self, train: GlitchDataset, val: GlitchDataset) -> dict:
+        """Fit every combination, record score and training time. then returns the best
+        # AI used: GPT-OSS120B on UiO GPT
+        # for what: when defining row, it proposed using the double asterisk operator for both
+        #   params and summary to pass all arguments
+
+        """
+        y_val = val.y.numpy()
+        if self.score == "log_loss":
+            sign = -1
+        else:
+            sign = 1
+
+        keys = list(self.grid)
+        key = []
+        for k in keys:
+            key.append(self.grid[k])
+        combos = list(itertools.product(*key))
+        self.results, best = [], -np.inf
+
+        for i, values in enumerate(combos, start=1):
+            params = dict(zip(keys, values))
+            set_seed(self.seed)
+            model = self.build(params)
+            model.fit(train, val)
+            summary = Metrics(y_val, model.predict_proba(val)).summary()
+
+            row = {**params, **summary, "n_params": model.n_params()}
+            trainer = getattr(model, "trainer", None)
+            if trainer is not None:
+                row["best_epoch"] = trainer.best_epoch
+            self.results.append(row)
+
+            print(f"[{i}/{len(combos)}] {params}  {self.score} = {summary[self.score]:.3})")
+
+            if sign * summary[self.score] > best:
+                best, self.best_params, self.best_model = sign * summary[self.score], params, model
 
 
 
 
 if __name__ == "__main__":
+    from dataclasses import replace
     from config import Config, set_seed
     from GravitySpyLoader import GravitySpyData, build_datasets, class_weights
     from classifier import TorchClassifier, Trainer
     from Networks import LogisticRegressionNet
+    import itertools
 
-    config = Config(views=("1.0",), pool=4, epochs=20, lr=1e-3, weight_decay=0.0)
+    config = Config(views=("1.0",), pool=4, epochs=20)
     set_seed(config.seed)
     data = GravitySpyData(config)
     data.load()
     train, val, test = build_datasets(data, flat=True, pool=config.pool)
     w = class_weights(train.y.numpy())
-    y_va = val.y.numpy()
 
-    model = TorchClassifier(LogisticRegressionNet(train.x.shape[1]), Trainer(config, class_weights=w), name="LR")
-    model.fit(train, val)
+    def build(params):
+        cfg11 = replace(config, **params)
+        return TorchClassifier(LogisticRegressionNet(train.x.shape[1]), Trainer(cfg11, class_weights=w), name=f"LR {params}")
 
-    m = Metrics(y_va, model.predict_proba(val), data.classes)
-    #print(m.summary())
+    search = HyperparameterSearch(build, {"lr": [1e-3, 1e-2], "weight_decay": [0.0, 1e-3]})
+    best = search.run(train, val)
+    print("best:", best)
+
+    # One line per combination
+    for row in search.results:
+        print(f"lr={row['lr']:.3} wd={row['weight_decay']:.3}, macro-F1={row['macro_f1']:.3}  balanced acc={row['balanced_accuracy']:.3}, best epoch={row['best_epoch']}")
+
+    m = Metrics(val.y.numpy(), search.best_model.predict_proba(val), data.classes)
+    acc, se = m.accuracy()
+    print(f"\naccuracy {acc:.3} +- {se:.3}")
+    print(f"balanced accuracy {m.balanced_accuracy():.3}")
+    print(f"macro-F1 {m.macro_f1():.3}")
     print(m.per_class_report().round(3))
+
+"""
+# this worked very well
+❯ python3 evaluation.py
+epoch 1: train loss 1.7, val loss 1.09, val acc 0.842
+epoch 2: train loss 0.861, val loss 0.836, val acc 0.824
+epoch 3: train loss 0.601, val loss 0.731, val acc 0.883
+epoch 4: train loss 0.489, val loss 0.69, val acc 0.878
+epoch 5: train loss 0.396, val loss 0.65, val acc 0.877
+epoch 6: train loss 0.342, val loss 0.632, val acc 0.891
+epoch 7: train loss 0.296, val loss 0.618, val acc 0.882
+epoch 8: train loss 0.257, val loss 0.605, val acc 0.902
+epoch 9: train loss 0.231, val loss 0.622, val acc 0.9
+epoch 10: train loss 0.208, val loss 0.593, val acc 0.9
+epoch 11: train loss 0.188, val loss 0.607, val acc 0.905
+epoch 12: train loss 0.17, val loss 0.62, val acc 0.887
+epoch 13: train loss 0.158, val loss 0.601, val acc 0.906
+epoch 14: train loss 0.154, val loss 0.619, val acc 0.906
+epoch 15: train loss 0.137, val loss 0.605, val acc 0.908
+epoch 16: train loss 0.135, val loss 0.644, val acc 0.904
+epoch 17: train loss 0.123, val loss 0.616, val acc 0.906
+epoch 18: train loss 0.116, val loss 0.613, val acc 0.909
+epoch 19: train loss 0.105, val loss 0.628, val acc 0.907
+epoch 20: train loss 0.1, val loss 0.622, val acc 0.906
+[1/4] {'lr': 0.001, 'weight_decay': 0.0}  macro_f1 = 0.856)
+epoch 1: train loss 1.7, val loss 1.09, val acc 0.842
+epoch 2: train loss 0.863, val loss 0.838, val acc 0.826
+epoch 3: train loss 0.604, val loss 0.733, val acc 0.885
+epoch 4: train loss 0.493, val loss 0.691, val acc 0.877
+epoch 5: train loss 0.401, val loss 0.651, val acc 0.877
+epoch 6: train loss 0.349, val loss 0.632, val acc 0.891
+epoch 7: train loss 0.303, val loss 0.619, val acc 0.881
+epoch 8: train loss 0.266, val loss 0.604, val acc 0.901
+epoch 9: train loss 0.24, val loss 0.619, val acc 0.9
+epoch 10: train loss 0.219, val loss 0.589, val acc 0.896
+epoch 11: train loss 0.2, val loss 0.601, val acc 0.903
+epoch 12: train loss 0.182, val loss 0.614, val acc 0.883
+epoch 13: train loss 0.171, val loss 0.592, val acc 0.903
+epoch 14: train loss 0.166, val loss 0.611, val acc 0.905
+epoch 15: train loss 0.152, val loss 0.593, val acc 0.909
+epoch 16: train loss 0.149, val loss 0.617, val acc 0.902
+epoch 17: train loss 0.138, val loss 0.6, val acc 0.906
+epoch 18: train loss 0.14, val loss 0.593, val acc 0.905
+epoch 19: train loss 0.124, val loss 0.604, val acc 0.91
+epoch 20: train loss 0.119, val loss 0.598, val acc 0.904
+[2/4] {'lr': 0.001, 'weight_decay': 0.001}  macro_f1 = 0.85)
+epoch 1: train loss 1.66, val loss 0.954, val acc 0.827
+epoch 2: train loss 0.71, val loss 0.972, val acc 0.845
+epoch 3: train loss 0.362, val loss 1.04, val acc 0.872
+epoch 4: train loss 0.241, val loss 1.05, val acc 0.856
+epoch 5: train loss 0.264, val loss 1.12, val acc 0.86
+epoch 6: train loss 0.257, val loss 1.0, val acc 0.892
+epoch 7: train loss 0.169, val loss 1.14, val acc 0.869
+epoch 8: train loss 0.122, val loss 1.29, val acc 0.87
+epoch 9: train loss 0.192, val loss 1.3, val acc 0.869
+epoch 10: train loss 0.331, val loss 1.53, val acc 0.843
+epoch 11: train loss 0.259, val loss 1.22, val acc 0.847
+epoch 12: train loss 0.143, val loss 1.35, val acc 0.884
+epoch 13: train loss 0.101, val loss 1.29, val acc 0.889
+epoch 14: train loss 0.104, val loss 1.53, val acc 0.868
+epoch 15: train loss 0.207, val loss 1.65, val acc 0.874
+epoch 16: train loss 0.164, val loss 1.53, val acc 0.885
+epoch 17: train loss 0.128, val loss 1.6, val acc 0.865
+epoch 18: train loss 0.302, val loss 1.7, val acc 0.868
+epoch 19: train loss 0.146, val loss 1.51, val acc 0.885
+epoch 20: train loss 0.0724, val loss 1.73, val acc 0.871
+[3/4] {'lr': 0.01, 'weight_decay': 0.0}  macro_f1 = 0.732)
+epoch 1: train loss 1.65, val loss 0.93, val acc 0.826
+epoch 2: train loss 0.655, val loss 1.04, val acc 0.824
+epoch 3: train loss 0.332, val loss 1.01, val acc 0.861
+epoch 4: train loss 0.288, val loss 1.08, val acc 0.868
+epoch 5: train loss 0.298, val loss 0.971, val acc 0.831
+epoch 6: train loss 0.26, val loss 0.852, val acc 0.89
+epoch 7: train loss 0.268, val loss 0.807, val acc 0.882
+epoch 8: train loss 0.186, val loss 0.872, val acc 0.877
+epoch 9: train loss 0.214, val loss 0.911, val acc 0.875
+epoch 10: train loss 0.256, val loss 1.14, val acc 0.828
+epoch 11: train loss 0.243, val loss 0.942, val acc 0.831
+epoch 12: train loss 0.209, val loss 0.886, val acc 0.879
+epoch 13: train loss 0.203, val loss 1.1, val acc 0.849
+epoch 14: train loss 0.3, val loss 1.31, val acc 0.855
+epoch 15: train loss 0.241, val loss 1.08, val acc 0.871
+epoch 16: train loss 0.363, val loss 1.35, val acc 0.858
+epoch 17: train loss 0.283, val loss 1.32, val acc 0.829
+epoch 18: train loss 0.189, val loss 1.09, val acc 0.87
+epoch 19: train loss 0.209, val loss 1.06, val acc 0.874
+epoch 20: train loss 0.192, val loss 1.36, val acc 0.849
+[4/4] {'lr': 0.01, 'weight_decay': 0.001}  macro_f1 = 0.818)
+best: None
+lr=0.001 wd=0.0, macro-F1=0.856  balanced acc=0.862, best epoch=10
+lr=0.001 wd=0.001, macro-F1=0.85  balanced acc=0.859, best epoch=10
+lr=0.01 wd=0.0, macro-F1=0.732  balanced acc=0.74, best epoch=1
+lr=0.01 wd=0.001, macro-F1=0.818  balanced acc=0.839, best epoch=7
+
+accuracy 0.900 +- 0.009
+balanced accuracy 0.862
+macro-F1 0.856
+                     precision  recall     f1  support
+1080Lines                0.904   0.959  0.931       49
+1400Ripples              0.650   1.000  0.788       13
+Air_Compressor           1.000   0.875  0.933        8
+Blip                     0.961   0.905  0.932      274
+Chirp                    1.000   0.889  0.941        9
+Extremely_Loud           0.976   0.872  0.921       47
+Helix                    0.977   1.000  0.988       42
+Koi_Fish                 0.936   0.972  0.954      106
+Light_Modulation         0.971   0.932  0.951       73
+Low_Frequency_Burst      0.951   0.819  0.880       94
+Low_Frequency_Lines      0.779   0.803  0.791       66
+No_Glitch                0.487   0.950  0.644       20
+None_of_the_Above        0.636   0.538  0.583       13
+Paired_Doves             1.000   0.667  0.800        3
+Power_Line               0.985   1.000  0.993       67
+Repeating_Blips          0.536   0.750  0.625       40
+Scattered_Light          0.985   0.971  0.978       68
+Scratchy                 0.960   0.960  0.960       50
+Tomte                    0.773   1.000  0.872       17
+Violin_Mode              0.952   0.938  0.945       64
+Wandering_Line           1.000   0.500  0.667        6
+Whistle                  0.886   0.674  0.765       46
+"""
+
+
+
+
+
+
+
+
+# we remake this func so we dont lookse our test setutp (im not that good with  looking back with git)
+# if __name__ == "__main__":
+#     from config import Config, set_seed
+#     from GravitySpyLoader import GravitySpyData, build_datasets, class_weights
+#     from classifier import TorchClassifier, Trainer
+#     from Networks import LogisticRegressionNet
+
+#     config = Config(views=("1.0",), pool=4, epochs=20, lr=1e-3, weight_decay=0.0)
+#     set_seed(config.seed)
+#     data = GravitySpyData(config)
+#     data.load()
+#     train, val, test = build_datasets(data, flat=True, pool=config.pool)
+#     w = class_weights(train.y.numpy())
+#     y_va = val.y.numpy()
+
+#     model = TorchClassifier(LogisticRegressionNet(train.x.shape[1]), Trainer(config, class_weights=w), name="LR")
+#     model.fit(train, val)
+
+#     m = Metrics(y_va, model.predict_proba(val), data.classes)
+#     #print(m.summary())
+#     print(m.per_class_report().round(3))
 
 
 """
