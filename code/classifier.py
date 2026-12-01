@@ -196,9 +196,9 @@ class SklearnClassifier():
 
 
 if __name__ == "__main__":
-    from config import set_seed
-    from GravitySpyLoader import GravitySpyData, build_datasets, class_weights
-    from Networks import LogisticRegressionNet
+    from code.config import set_seed
+    from code.GravitySpyLoader import GravitySpyData, build_datasets, class_weights
+    from code.Networks import LogisticRegressionNet
     from sklearn.metrics import balanced_accuracy_score, f1_score
 
     config = Config(views=("1.0",), pool=4, epochs=30, lr=1e-3, weight_decay=1e-4)

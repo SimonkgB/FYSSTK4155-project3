@@ -27,7 +27,7 @@ it added RESULTS/ infront
 
 RUN_LR = False
 RUN_FFNN = True
-RUN_TREES = True
+RUN_TREES = False
 RUN_CNN = False
 RUN_MULTIVIEW = False
 RUN_ENSEMBLES = False

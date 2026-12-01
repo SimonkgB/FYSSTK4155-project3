@@ -145,8 +145,8 @@ def skibedi():
     import numpy as np
     from torch.utils.data import DataLoader, TensorDataset
     from sklearn.metrics import balanced_accuracy_score
-    from config import Config, set_seed
-    from GravitySpyLoader import GravitySpyData
+    from code.config import Config, set_seed
+    from code.GravitySpyLoader import GravitySpyData
 
     set_seed(2026)
     data = GravitySpyData(Config(views=("1.0",)))
@@ -218,8 +218,8 @@ def på_skibedi_multi():
     import numpy as np
     from torch.utils.data import DataLoader, TensorDataset
     from sklearn.metrics import balanced_accuracy_score
-    from config import Config, set_seed, DURATIONS
-    from GravitySpyLoader import GravitySpyData
+    from code.config import Config, set_seed, DURATIONS
+    from code.GravitySpyLoader import GravitySpyData
 
     set_seed(2026)
     data = GravitySpyData(Config(views=DURATIONS))      # all 4 windows: (N, 4, 140, 170)

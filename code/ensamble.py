@@ -107,11 +107,11 @@ class Stacking():
 
 
 if __name__ == "__main__":
-    from config import Config, DURATIONS, set_seed
-    from GravitySpyLoader import GravitySpyData, build_datasets, class_weights
-    from classifier import TorchClassifier, Trainer
-    from Networks import CNN
-    from evaluation import Metrics
+    from code.config import Config, DURATIONS, set_seed
+    from code.GravitySpyLoader import GravitySpyData, build_datasets, class_weights
+    from code.classifier import TorchClassifier, Trainer
+    from code.Networks import CNN
+    from code.evaluation import Metrics
 
     config = Config(views=DURATIONS, epochs=10, lr=1e-3, weight_decay=1e-4)
     set_seed(config.seed)

@@ -129,10 +129,10 @@ class HyperparameterSearch:
 
 if __name__ == "__main__":
     from dataclasses import replace
-    from config import Config, set_seed
-    from GravitySpyLoader import GravitySpyData, build_datasets, class_weights
-    from classifier import TorchClassifier, Trainer
-    from Networks import LogisticRegressionNet
+    from code.config import Config, set_seed
+    from code.GravitySpyLoader import GravitySpyData, build_datasets, class_weights
+    from code.classifier import TorchClassifier, Trainer
+    from code.Networks import LogisticRegressionNet
     import itertools
 
     config = Config(views=("1.0",), pool=4, epochs=20)
