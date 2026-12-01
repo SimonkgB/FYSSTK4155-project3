@@ -16,7 +16,7 @@ import torch
 import time
 from pathlib import Path
 
-from plot_style import plot_style
+# from plot_style import plot_style
 plot_style()
 
 torch.set_num_threads(16)
@@ -243,6 +243,130 @@ if RUN_TEST:
     table = pd.DataFrame(rows)
     table.to_csv(PROCESSED / "test_results.csv", index=False)
     print(table.round(3).to_string(index=False))
+
+
+
+
+    # ROC with all classes used best model
+    ax = metrics["MultiViewCNN"].plot_roc()
+    ax.set_title("MultiViewCNN, one-vs-rest (test)")
+    plt.savefig(RESULTS / "roc_multiview_per_class.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # ROc models compared
+    ax = None
+    for name in ["LR", "FFNN", "RF", "HistGB", "MultiViewCNN", "stacking"]:
+        ax = metrics[name].plot_roc(ax=ax, per_class=False, label=name)
+    ax.set_title("micro-averaged ROC (test)")
+    plt.savefig(RESULTS / "roc_models.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # per-class F1: models x classes
+    namees = {}
+    for name, m in metrics.items():
+        namees[name] = m.per_class_report()["f1"]
+    f1 = pd.DataFrame(namees)
+    f1.to_csv(PROCESSED / "per_class_f1.csv")
+    fig, ax = plt.subplots(figsize=(10, 10))
+    im = ax.imshow(f1.values, cmap="viridis", vmin=0, vmax=1)
+    ax.grid(False)
+    ax.set_xticks(range(len(f1.columns)), f1.columns, rotation=90)
+    ax.set_yticks(range(len(f1.index)), f1.index)
+    fig.colorbar(im, ax=ax, label="F1 (test)")
+    plt.savefig(RESULTS / "per_class_f1.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+
+    # misclassified test samples of the best model in the 1.0 s window
+    m = metrics["MultiViewCNN"]
+    wrong = np.where(m.y_pred != m.y_true)[0]
+    rng = np.random.default_rng(config.seed)
+    picks = rng.choice(wrong, size=12, replace=False)
+    fig, axes = plt.subplots(3, 4, figsize=(12, 8))
+    for ax, n in zip(axes.ravel(), picks):
+        ax.imshow(test_i.x[n, 1], cmap="gray", aspect="auto")
+        ax.set_title(f"true: {data.classes[m.y_true[n]]}\npred: {data.classes[m.y_pred[n]]}", fontsize=8)
+        ax.axis("off")
+    plt.savefig(RESULTS / "misclassified_multiview.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # random forest feature importances
+    rf = joblib.load(PROCESSED / f"rf{P}.joblib")
+    h = test_i.x.shape[2] // config.pool
+    w = test_i.x.shape[3] // config.pool
+    imp = rf.estimator.feature_importances_.reshape(len(DURATIONS), h, w)
+    fig, axes = plt.subplots(1, len(DURATIONS), figsize=(14, 3))
+    for v, ax in enumerate(axes):
+        im = ax.imshow(imp[v], cmap="magma", vmin=0, vmax=imp.max(), aspect="auto")
+        ax.set_title(f"{DURATIONS[v]} s")
+        ax.axis("off")
+    fig.colorbar(im, ax=axes, label="impurity importance")
+    plt.savefig(RESULTS / "rf_importance.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # cnn output of the first conv block for one test image ,,, feature maps
+    cnn = joblib.load(PROCESSED / "cnn_1.0.joblib").network.eval()
+    n = picks[0]
+    x = test_i.x[n:n + 1, 1:2]
+    with torch.no_grad():
+        maps = cnn.conv[0](x)[0]
+    fig, axes = plt.subplots(3, 6, figsize=(14, 6))
+    axes = axes.ravel()
+    axes[0].imshow(x[0, 0], cmap="gray", aspect="auto")
+    axes[0].set_title("input")
+    for k in range(maps.shape[0]):
+        axes[k + 1].imshow(maps[k], cmap="viridis", aspect="auto")
+        axes[k + 1].set_title(f"filter {k}", fontsize=8)
+    for ax in axes:
+        ax.axis("off")
+    plt.savefig(RESULTS / "cnn_feature_maps.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # error correlation between the 4 single-window CNN
+    rho = SoftVoting(members, views=[0, 1, 2, 3]).error_correlation(val_i)
+    fig, ax = plt.subplots(figsize=(5, 4))
+    im = ax.imshow(rho, cmap="viridis", vmin=0, vmax=1)
+    labels = []
+    for d in DURATIONS:
+        labels.append(f"{d} s")
+    ax.set_xticks(range(4), labels)
+    ax.set_yticks(range(4), labels)
+    for i in range(4):
+        for j in range(4):
+            ax.text(j, i, f"{rho[i, j]:.2f}", ha="center", va="center", color="white")
+    fig.colorbar(im, ax=ax, label="error correlation")
+    plt.savefig(RESULTS / "error_correlation.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+
+
+if RUN_PLOTS:
+    import matplotlib.pyplot as plt
+
+    # heat maps
+    heatmaps = [("lr", "lr", "weight_decay"), ("ffnn", "hidden", "lr"),
+                ("rf", "n_estimators", "max_depth"), ("gb", "learning_rate", "max_depth")]
+    for name, row, col in heatmaps:
+        search = HyperparameterSearch(None, {})
+        search.results = pd.read_csv(PROCESSED / f"search_{name}{P}.csv").to_dict("records")
+        ax = search.plot_heatmap(row, col)
+        ax.set_title(name)
+        plt.savefig(RESULTS / f"heatmap_{name}{P}.png", dpi=150, bbox_inches="tight")
+        plt.close()
+
+    # learning curves
+    ax = None
+    for name in [f"lr{P}", f"ffnn{P}", "multiview"]:
+        ax = joblib.load(PROCESSED / f"{name}.joblib").trainer.plot_history(ax=ax, label=name)
+    plt.savefig(RESULTS / "history_lr_ffnn_multiview.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    ax = None
+    for d in DURATIONS:
+        ax = joblib.load(PROCESSED / f"cnn_{d}.joblib").trainer.plot_history(ax=ax, label=f"CNN {d} s")
+    plt.savefig(RESULTS / "history_cnn.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
 
 
 
