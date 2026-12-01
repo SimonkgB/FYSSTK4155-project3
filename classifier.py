@@ -11,7 +11,7 @@ from GravitySpyLoader import GlitchDataset
 
 
 class Trainer:
-    def __init__(self, config: Config, class_weights: torch.Tensor | None = None, optimizer: str = "adam"):
+    def __init__(self, config: Config, class_weights: torch.Tensor | None = None, optimizer: str = "adam", patience: int = 10):
         # tried to rewrite the example func in Networks.py to a class for propper testing, no longer a pofc
         self.config = config
         self.class_weights = class_weights
@@ -20,6 +20,7 @@ class Trainer:
         self.best_epoch = 0
         self.loss_fn: nn.Module = nn.CrossEntropyLoss()
         self.optimizer: torch.optim.Optimizer | None = None
+        self.patience = patience
 
     def make_optimizer(self, model: nn.Module):
         p = model.parameters()
@@ -27,6 +28,10 @@ class Trainer:
         wd = self.config.weight_decay
         if self.optimizer_name == "sgd":
             return torch.optim.SGD(p, lr=lr, weight_decay=wd)
+        if self.optimizer_name == "sgd_momentum":
+            return torch.optim.SGD(p, lr=lr, momentum=0.9, weight_decay=wd)
+        if self.optimizer_name == "rmsprop":
+            return torch.optim.RMSprop(p, lr=lr, weight_decay=wd)
         if self.optimizer_name == "adam":
             return torch.optim.Adam(p, lr=lr, weight_decay=wd)
 
@@ -90,6 +95,8 @@ class Trainer:
                 best_state = copy.deepcopy(model.state_dict())
             else:
                 wait += 1
+                if wait >= self.patience:
+                    break
 
         if best_state is not None:
             model.load_state_dict(best_state)
