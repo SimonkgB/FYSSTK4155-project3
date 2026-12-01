@@ -156,10 +156,10 @@ class SoftVotingCNN(nn.Module):
 
             return probabilities.mean(dim=1)
         
-        
+
     
 
-
+# next add 4 view softvoting?
 
 
 
