@@ -6,6 +6,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from config import N_CLASSES, Config
+from plot_style import legend_style
 from GravitySpyLoader import GlitchDataset
 
 
@@ -113,7 +114,7 @@ class Trainer:
         ax.plot(epochs, self.history["train_loss"], "--", color=line.get_color(), label=f"{label} train")
         ax.set_xlabel("epoch")
         ax.set_ylabel("cross-entropy loss")
-        ax.legend(fontsize=7)
+        ax.legend(fontsize=7, **legend_style)
         return ax
 
 

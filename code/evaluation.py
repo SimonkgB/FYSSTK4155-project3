@@ -4,6 +4,7 @@ import itertools
 from sklearn.metrics import confusion_matrix, f1_score, log_loss, precision_recall_fscore_support, roc_auc_score
 
 from config import set_seed
+from plot_style import legend_style
 from GravitySpyLoader import GlitchDataset
 
 
@@ -89,6 +90,7 @@ class Metrics:
                         color = "black"
                     ax.text(j, i, C[i, j], ha="center", va="center", fontsize=7, color=color)
         im = ax.imshow(C, cmap="Blues", vmin=0, vmax=1)
+        ax.grid(False)
         ax.set_xticks(self.labels, self.class_names, rotation=90, fontsize=12)
         ax.set_yticks(self.labels, self.class_names, fontsize=12)
         ax.set_xlabel("Predicted class")
@@ -99,7 +101,6 @@ class Metrics:
 
 
 
-# whatever hyperparameter search should prob be in here aswell
 
 
 class HyperparameterSearch:
@@ -161,6 +162,7 @@ class HyperparameterSearch:
         df[col] = df[col].fillna("None").astype(str)
         table = df.pivot_table(index=row, columns=col, values=self.score)
         im = ax.imshow(table.values, cmap="viridis")
+        ax.grid(False)
         ax.set_xticks(range(len(table.columns)), table.columns)
         ax.set_yticks(range(len(table.index)), table.index)
         ax.set_xlabel(col)
