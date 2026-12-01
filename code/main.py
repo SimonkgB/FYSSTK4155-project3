@@ -15,8 +15,6 @@ import time
 from pathlib import Path
 
 
-import torch
-torch.set_num_threads(16)
 
 
 RESULTS = Path("results")
@@ -76,7 +74,7 @@ if RUN_LR:
     pd.DataFrame(search.results).to_csv(RESULTS / "search_lr.csv", index=False)
     joblib.dump(lr, RESULTS / "lr.joblib")
     pd.DataFrame(lr.trainer.history).to_csv(RESULTS / "history_lr.csv", index=False)
-    print(f"LR took: {time.time()-t_lr_0:.3} s")
+    print(f"LR took: {time.time()-t_lr_0:.0f} s")
 
 
 if RUN_FFNN:
@@ -97,17 +95,17 @@ if RUN_FFNN:
     pd.DataFrame(search_ffnn.results).to_csv(RESULTS / "search_ffnn.csv", index=False)
     joblib.dump(ffnn, RESULTS / "ffnn.joblib")
     pd.DataFrame(ffnn.trainer.history).to_csv(RESULTS / "history_ffnn.csv", index=False)
-    print(f"FFNN took: {time.time()-t_ffnn_0:.3} s")
+    print(f"FFNN took: {time.time()-t_ffnn_0:.0f} s")
 
 
 if RUN_TREES:
     # sklearn models through SklearnClassifier
-    t_skc_0 = time.time()
     sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=200), name="LR (sklearn)")
     sk_lr.fit(train_f, val_f)
     print("LR (sklearn)", Metrics(y_va, sk_lr.predict_proba(val_f)).summary(), "n_params", sk_lr.n_params())
 
     # rf hyperparam search
+    t_skc_0 = time.time()
     def build_rf(params):
         est = RandomForestClassifier(**params, class_weight="balanced", n_jobs=-1, random_state=config.seed)
         return SklearnClassifier(est, name=f"RF {params}")
@@ -121,7 +119,7 @@ if RUN_TREES:
 
     pd.DataFrame(search_rf.results).to_csv(RESULTS / "search_rf.csv", index=False)
     joblib.dump(rf, RESULTS / "rf.joblib")
-    print(f"RF took: {time.time()-t_skc_0:.3} s")
+    print(f"RF took: {time.time()-t_skc_0:.0f} s")
 
 if RUN_GB:
     # gb hyperparam search
@@ -150,7 +148,7 @@ if RUN_GB:
 
     pd.DataFrame(search_gb.results).to_csv(RESULTS / "search_gb.csv", index=False)
     joblib.dump(gb, RESULTS / "gb.joblib")
-    print(f"GB took: {time.time()-t_gb_0:.3} s")
+    print(f"GB took: {time.time()-t_gb_0:.0f} s")
 
 
 
@@ -163,7 +161,7 @@ if RUN_CNN:
         print(cnn.name, Metrics(y_va, cnn.predict_proba(member_data(val_i, v))).summary())
         joblib.dump(cnn, RESULTS / f"cnn_{DURATIONS[v]}.joblib")
         pd.DataFrame(cnn.trainer.history).to_csv(RESULTS / f"history_cnn_{DURATIONS[v]}.csv", index=False)
-    print(f"cnn single took: {time.time()-t_cnn1_0:.3} s")
+    print(f"cnn single took: {time.time()-t_cnn1_0:.0f} s")
 
 
 if RUN_MULTIVIEW:
@@ -174,7 +172,7 @@ if RUN_MULTIVIEW:
     print("MultiViewCNN", Metrics(y_va, mv.predict_proba(val_i)).summary())
     joblib.dump(mv, RESULTS / "multiview.joblib")
     pd.DataFrame(mv.trainer.history).to_csv(RESULTS / "history_multiview.csv", index=False)
-    print(f"multiview took: {time.time()-t_mv_0:.3} s")
+    print(f"multiview took: {time.time()-t_mv_0:.0f} s")
 
 
 
