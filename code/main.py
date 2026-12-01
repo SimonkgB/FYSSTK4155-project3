@@ -261,6 +261,36 @@ if RUN_TEST:
     plt.savefig(RESULTS / "roc_models.png", dpi=150, bbox_inches="tight")
     plt.close()
 
+    # per-class F1 models and classes
+    namees = {}
+    for name, m in metrics.items():
+        namees[name] = m.per_class_report()["f1"]
+    f1 = pd.DataFrame(namees)
+    f1.to_csv(PROCESSED / "per_class_f1.csv")
+    fig, ax = plt.subplots(figsize=(10, 10))
+    im = ax.imshow(f1.values, cmap="viridis", vmin=0, vmax=1)
+    ax.grid(False)
+    ax.set_xticks(range(len(f1.columns)), f1.columns, rotation=90)
+    ax.set_yticks(range(len(f1.index)), f1.index)
+    fig.colorbar(im, ax=ax, label="F1 (test)")
+    plt.savefig(RESULTS / "per_class_f1.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+
+    # misclassified test samples of the best 1s model
+    m = metrics["MultiViewCNN"]
+    wrong = np.where(m.y_pred != m.y_true)[0]
+    rng = np.random.default_rng(config.seed)
+    picks = rng.choice(wrong, size=12, replace=False)
+    fig, axes = plt.subplots(3, 4)
+    for ax, n in zip(axes.ravel(), picks):
+        ax.imshow(test_i.x[n, 1], cmap="gray")
+    plt.savefig(RESULTS / "misclassified_multiview.png")
+    plt.close()
+
+
+
+
 
 
 
