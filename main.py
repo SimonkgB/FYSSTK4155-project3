@@ -12,9 +12,13 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 
 import time
+from pathlib import Path
+
+RESULTS = Path("results")
+RESULTS.mkdir(parents=True, exist_ok=True)
 
 
-# which steps to run; a step that is off is skipped, later steps load its saved models
+
 RUN_LR = True
 RUN_FFNN = True
 RUN_TREES = True
@@ -153,7 +157,7 @@ if RUN_MULTIVIEW:
 
 
 if RUN_ENSEMBLES:
-    # the 4 single-view CNNs saved by RUN_CNN (that step can be off in this run)
+    # the 4 single-view CNNs saved by RUN_CNN
     members = []
     for d in DURATIONS:
         members.append(joblib.load(f"cnn_{d}.joblib"))
