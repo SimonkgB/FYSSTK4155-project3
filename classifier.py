@@ -174,6 +174,19 @@ class SklearnClassifier():
         est = self.estimator
         if hasattr(est, "coef_"): # LogisticRegression
             return int(est.coef_.size + est.intercept_.size)
+        if hasattr(est, "_predictors"): # HistGradientBoosting
+            sssumm = 0
+            for it in est._predictors:
+                for p in it:
+                    sssumm+=p.nodes.shape[0]
+            return int(sssumm)
+        if hasattr(est, "estimators_"):# RandomForest / GradientBoosting
+            est_sum = 0
+            for t in np.ravel(est.estimators_):
+                est_sum += t.tree_.node_count
+            return int(est_sum)
+        if hasattr(est, "get_booster"):# XGBoost
+            return len(est.get_booster().trees_to_dataframe())
         # place hodler add more stuff here :)
 
 # hasattr returns true if named object has the following attribute

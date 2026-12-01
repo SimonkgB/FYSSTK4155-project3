@@ -7,6 +7,8 @@ from ensamble import SoftVoting, Stacking, member_data
 
 from dataclasses import replace
 from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+
 
 config = Config(views=DURATIONS, epochs=1)
 set_seed(config.seed)
@@ -69,7 +71,15 @@ sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=2
 sk_lr.fit(train_f, val_f)
 print("LR (sklearn)", Metrics(y_va, sk_lr.predict_proba(val_f)).summary(), "n_params", sk_lr.n_params())
 
+rf = SklearnClassifier(RandomForestClassifier(n_estimators=20, class_weight="balanced", n_jobs=-1,
+                                            random_state=config.seed), name="RF")
+rf.fit(train_f, val_f)
+print("RF", Metrics(y_va, rf.predict_proba(val_f)).summary(), "n_params", rf.n_params())
 
+gb = SklearnClassifier(HistGradientBoostingClassifier(max_iter=5, class_weight="balanced",
+                                                random_state=config.seed), name="HistGB")
+gb.fit(train_f, val_f)
+print("HistGB", Metrics(y_va, gb.predict_proba(val_f)).summary(), "n_params", gb.n_params())
 
 
 
@@ -135,4 +145,12 @@ soft voting {'accuracy': 0.07659574468085106, 'accuracy_se': 0.00775852785869581
  [0.06 0.38 1.   0.42]
  [0.01 0.11 0.42 1.  ]]
 stacking {'accuracy': 0.5651063829787234, 'accuracy_se': 0.014462310780179346, 'balanced_accuracy': 0.5316285010930716, 'macro_f1': 0.44870027085396486, 'roc_auc_macro': 0.9281809031037301, 'log_loss': 1.8973648772184877} n_params 101310
+
+
+# Forest and gradb
+RF {'accuracy': 0.2919148936170213, 'accuracy_se': 0.013263310087208003, 'balanced_accuracy': 0.18165228931652289, 'macro_f1': 0.06956975485353269, 'roc_auc_macro': 0.5890359533669538, 'log_loss': 19.566564767229266} n_params 652
+HistGB {'accuracy': 0.2902127659574468, 'accuracy_se': 0.013240470404730035, 'balanced_accuracy': 0.18055875303007732, 'macro_f1': 0.0565916417809157, 'roc_auc_macro': 0.5880900706540237, 'log_loss': 19.663215363405026} n_params 664
+# well that was shite.
+It was super slow (as expected), bet since this already is a small test with 500 train spect. we def have to use the nodes and do
+som parallelising
 """
