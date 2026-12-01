@@ -1,5 +1,6 @@
 import copy
 
+import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
@@ -139,6 +140,43 @@ class TorchClassifier():
             if p.requires_grad:
                 gaaah += p.numel()
         return gaaah
+
+
+
+
+class SklearnClassifier():
+    """wrap sklearn estimators HistGradientBoostingClassifier, RandomForestClassifier,
+    LogisticRegression for cross-checks alltogether"""
+
+    def __init__(self, estimator, name: str):
+        self.estimator = estimator
+        self.name = name
+
+    def fit(self, train, val=None):
+        X, y = train.numpy()
+        self.estimator.fit(X, y) # val will not be used, but similarly to other stuff
+                # we leave it in for similarity
+        return self
+
+    def predict_proba(self, data):
+        X, _ = data.numpy()
+        p = self.estimator.predict_proba(X)
+        out = np.zeros((len(X), N_CLASSES))
+        out[:, self.estimator.classes_] = p
+        return out
+
+    def n_params(self):
+        """
+        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        # used for: gave the idea of using 'if hasattr', could also easily just define some new
+        variable, but this is nice and generalise
+        """
+        est = self.estimator
+        if hasattr(est, "coef_"): # LogisticRegression
+            return int(est.coef_.size + est.intercept_.size)
+        # place hodler add more stuff here :)
+
+# hasattr returns true if named object has the following attribute
 
 
 

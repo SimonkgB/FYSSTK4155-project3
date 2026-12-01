@@ -1,12 +1,12 @@
 from config import Config, DURATIONS, N_CLASSES, set_seed
 from GravitySpyLoader import GravitySpyData, GlitchDataset, build_datasets, class_weights
-from classifier import TorchClassifier, Trainer
+from classifier import TorchClassifier, Trainer, SklearnClassifier
 from Networks import LogisticRegressionNet, FFNN, CNN, MultiViewCNN
 from evaluation import Metrics, HyperparameterSearch
 from ensamble import SoftVoting, Stacking, member_data
 
 from dataclasses import replace
-
+from sklearn.linear_model import LogisticRegression
 
 config = Config(views=DURATIONS, epochs=1)
 set_seed(config.seed)
@@ -48,6 +48,7 @@ def build(params):
 
 search = HyperparameterSearch(build, {"lr": [1e-3, 1e-2]})
 search.run(train_f, val_f)
+best_config = replace(config, **search.best_params)
 print("search best:", search.best_params)
 for row in search.results:
     print(row["lr"], row["macro_f1"])
@@ -59,6 +60,16 @@ net = FFNN(train_f.x.shape[1], hidden=(128,), activation="relu", n_classes=N_CLA
 ffnn = TorchClassifier(net, Trainer(config, class_weights=w), name="FFNN")
 ffnn.fit(train_f, val_f)
 print("FFNN", Metrics(y_va, ffnn.predict_proba(val_f)).summary())
+
+
+
+
+# sklearn models through SklearnClassifier
+sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=200), name="LR (sklearn)")
+sk_lr.fit(train_f, val_f)
+print("LR (sklearn)", Metrics(y_va, sk_lr.predict_proba(val_f)).summary(), "n_params", sk_lr.n_params())
+
+
 
 
 
@@ -86,6 +97,11 @@ print(vote.error_correlation(val_i).round(2))
 
 stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
 print("stacking", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
+
+
+
+
+
 
 
 # all these work
