@@ -4,7 +4,6 @@ import itertools
 from sklearn.metrics import confusion_matrix, f1_score, log_loss, precision_recall_fscore_support, roc_auc_score
 
 from config import set_seed
-from plot_style import legend_style
 from GravitySpyLoader import GlitchDataset
 
 

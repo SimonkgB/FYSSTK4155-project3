@@ -16,8 +16,8 @@ import torch
 import time
 from pathlib import Path
 
-# from plot_style import plot_style
-# plot_style()
+from plot_style import plot_style
+plot_style()
 
 torch.set_num_threads(16)
 
@@ -212,6 +212,7 @@ if RUN_TEST:
     import matplotlib.pyplot as plt
     y_te = test_f.y.numpy()
     rows = []
+    metrics = {}
     # load all models from results and run it on the test data
     test_models = []
     test_models.append(("LR", joblib.load(PROCESSED / f"lr{P}.joblib"), test_f))
@@ -229,6 +230,7 @@ if RUN_TEST:
 
     for name, model, test_data in test_models:
         m = Metrics(y_te, model.predict_proba(test_data), data.classes)
+        metrics[name] = m
         rows.append({"model": name, **m.summary(), "n_params": model.n_params()})
         file_name = name.replace(" ", "_")
         m.per_class_report().to_csv(PROCESSED / f"per_class_{file_name}.csv")
