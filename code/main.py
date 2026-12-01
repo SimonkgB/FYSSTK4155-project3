@@ -178,7 +178,9 @@ if RUN_ENSEMBLES:
 
 
 
-
+# Note:
+# running FFNN on the node with 400 cores and 1.5TB mem it is SUPER slow, sooooooooooooooo.
+# we need to figure out a balancing for all runns :/
 
 
 
