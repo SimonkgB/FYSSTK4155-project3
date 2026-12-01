@@ -127,8 +127,18 @@ if RUN_GB:
     # gb hyperparam search
     t_gb_0 = time.time()
     def build_gb(params):
+        """
+        AI used: Open AI chatgpt (i couldnt find the name of the free version model)
+        for what: aparantly using classweight there are huge computational costs
+        description from the ai: With class weights, sklearn 1.9 passes per-sample weights into the binning step.
+        -It then computes a weighted percentile for each of the 5880 features, and that is extremely slow.
+        -This looks like a performance problem in that sklearn version.
+        Did this fix the problem? YES absolutly, 1 iteration now takes 19s
+        note: i dont know if ill have time to look for a description if its exaclty what it said was the problem
+        -but it fixed it, this will prob reduce the models performance, but will have to do.
+        """
         est = HistGradientBoostingClassifier(**params, max_iter=1, early_stopping=True,
-                                             class_weight="balanced", random_state=config.seed)
+                                            random_state=config.seed)
         return SklearnClassifier(est, name=f"HistGB {params}")
 
     search_gb = HyperparameterSearch(build_gb, {"learning_rate": [0.05, 0.1], "max_depth": [None, 6]})
