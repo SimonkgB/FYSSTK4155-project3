@@ -220,7 +220,7 @@ if RUN_TEST:
         ax = m.plot_confusion_matrix()
         # print(1)
         ax.set_title(f"{name} (test)")
-        plt.savefig(RESULTS / f"confusion_{name}.png")
+        plt.savefig(RESULTS / f"confusion_{name}.png", dpi=150, bbox_inches="tight")
         plt.close()
 
     table = pd.DataFrame(rows)

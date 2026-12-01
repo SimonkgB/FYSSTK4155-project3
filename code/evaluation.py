@@ -76,6 +76,18 @@ class Metrics:
         if ax is None:
             _, ax = plt.subplots(figsize=(9, 8))
         C = self.confusion_matrix(normalize)
+        # idk if we will use this
+        if True:
+            C = self.confusion_matrix(normalize=False)
+            for i in self.labels:
+                for j in self.labels:
+                    if C[i, j] == 0:
+                        continue
+                    if C[i, j] > 0.5:
+                        color = "white"
+                    else:
+                        color = "black"
+                    ax.text(j, i, C[i, j], ha="center", va="center", fontsize=7, color=color)
         im = ax.imshow(C, cmap="Blues", vmin=0, vmax=1)
         ax.set_xticks(self.labels, self.class_names, rotation=90, fontsize=12)
         ax.set_yticks(self.labels, self.class_names, fontsize=12)
