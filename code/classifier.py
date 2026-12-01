@@ -103,6 +103,19 @@ class Trainer:
             model.load_state_dict(best_state)
         return model
 
+    def plot_history(self, ax=None, label: str = ""):
+        """Learning curve: train loss (dashed) and validation loss (solid) per epoch."""
+        import matplotlib.pyplot as plt
+        if ax is None:
+            _, ax = plt.subplots(figsize=(6, 4))
+        epochs = range(1, len(self.history["train_loss"]) + 1)
+        line = ax.plot(epochs, self.history["val_loss"], label=f"{label} val")[0]
+        ax.plot(epochs, self.history["train_loss"], "--", color=line.get_color(), label=f"{label} train")
+        ax.set_xlabel("epoch")
+        ax.set_ylabel("cross-entropy loss")
+        ax.legend(fontsize=7)
+        return ax
+
 
 
 # WHAST NEXT

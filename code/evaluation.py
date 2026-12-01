@@ -151,6 +151,26 @@ class HyperparameterSearch:
                 best, self.best_params, self.best_model = sign * summary[self.score], params, model
         return self.best_params
 
+    def plot_heatmap(self, row: str, col: str, ax=None):
+        """Heat map of the validation score over two hyperparameters."""
+        import matplotlib.pyplot as plt
+        if ax is None:
+            _, ax = plt.subplots(figsize=(5, 4))
+        df = pd.DataFrame(self.results)
+        df[row] = df[row].fillna("None").astype(str)
+        df[col] = df[col].fillna("None").astype(str)
+        table = df.pivot_table(index=row, columns=col, values=self.score)
+        im = ax.imshow(table.values, cmap="viridis")
+        ax.set_xticks(range(len(table.columns)), table.columns)
+        ax.set_yticks(range(len(table.index)), table.index)
+        ax.set_xlabel(col)
+        ax.set_ylabel(row)
+        for i in range(len(table.index)):
+            for j in range(len(table.columns)):
+                ax.text(j, i, f"{table.values[i, j]:.3f}", ha="center", va="center", color="white")
+        ax.figure.colorbar(im, ax=ax, label=f"validation {self.score}")
+        return ax
+
 
 
 if __name__ == "__main__":

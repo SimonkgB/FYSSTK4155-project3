@@ -10,6 +10,8 @@ import joblib
 from dataclasses import replace
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+import numpy as np
+import torch
 
 import time
 from pathlib import Path
@@ -19,6 +21,9 @@ from pathlib import Path
 
 RESULTS = Path("results")
 RESULTS.mkdir(parents=True, exist_ok=True)
+PROCESSED = Path("data/processed")
+PROCESSED.mkdir(parents=True, exist_ok=True)
+
 
 
 """
@@ -36,9 +41,11 @@ RUN_CNN = False
 RUN_MULTIVIEW = False
 RUN_ENSEMBLES = False
 RUN_TEST = True
+RUN_PLOTS = True
 
 
 config = Config(views=DURATIONS, epochs=60)
+P = f"_pool{config.pool}"     # file-name tag for the flat models (LR, FFNN, RF, HistGB)
 set_seed(config.seed)
 data = GravitySpyData(config)
 data.load()
@@ -63,7 +70,7 @@ if RUN_LR:
         return TorchClassifier(LogisticRegressionNet(train_f.x.shape[1]),
                                Trainer(cfg, class_weights=w), name=f"LR {params}")
 
-    search = HyperparameterSearch(build, {"lr": [1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-4, 1e-3]})
+    search = HyperparameterSearch(build, {"lr": [1e-6, 1e-5, 1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-6, 1e-5, 1e-4, 1e-3]})
     search.run(train_f, val_f)
     print("search best:", search.best_params)
     for row in search.results:
@@ -72,9 +79,9 @@ if RUN_LR:
     lr = search.best_model
     print("LR", Metrics(y_va, lr.predict_proba(val_f)).summary())
 
-    pd.DataFrame(search.results).to_csv(RESULTS / "search_lr.csv", index=False)
-    joblib.dump(lr, RESULTS / "lr.joblib")
-    pd.DataFrame(lr.trainer.history).to_csv(RESULTS / "history_lr.csv", index=False)
+    pd.DataFrame(search.results).to_csv(PROCESSED / f"search_lr{P}.csv", index=False)
+    joblib.dump(lr, PROCESSED / f"lr{P}.joblib")
+    pd.DataFrame(lr.trainer.history).to_csv(PROCESSED / f"history_lr{P}.csv", index=False)
     print(f"LR took: {time.time()-t_lr_0:.0f} s")
 
 
@@ -93,9 +100,9 @@ if RUN_FFNN:
     ffnn = search_ffnn.best_model
     print("FFNN", Metrics(y_va, ffnn.predict_proba(val_f)).summary())
 
-    pd.DataFrame(search_ffnn.results).to_csv(RESULTS / "search_ffnn.csv", index=False)
-    joblib.dump(ffnn, RESULTS / "ffnn.joblib")
-    pd.DataFrame(ffnn.trainer.history).to_csv(RESULTS / "history_ffnn.csv", index=False)
+    pd.DataFrame(search_ffnn.results).to_csv(PROCESSED / f"search_ffnn{P}.csv", index=False)
+    joblib.dump(ffnn, PROCESSED / f"ffnn{P}.joblib")
+    pd.DataFrame(ffnn.trainer.history).to_csv(PROCESSED / f"history_ffnn{P}.csv", index=False)
     print(f"FFNN took: {time.time()-t_ffnn_0:.0f} s")
 
 
@@ -118,8 +125,8 @@ if RUN_TREES:
     rf = search_rf.best_model
     print("RF", Metrics(y_va, rf.predict_proba(val_f)).summary(), "n_params", rf.n_params())
 
-    pd.DataFrame(search_rf.results).to_csv(RESULTS / "search_rf.csv", index=False)
-    joblib.dump(rf, RESULTS / "rf.joblib")
+    pd.DataFrame(search_rf.results).to_csv(PROCESSED / f"search_rf{P}.csv", index=False)
+    joblib.dump(rf, PROCESSED / f"rf{P}.joblib")
     print(f"RF took: {time.time()-t_skc_0:.0f} s")
 
 if RUN_GB:
@@ -147,8 +154,8 @@ if RUN_GB:
     gb = search_gb.best_model
     print("HistGB", Metrics(y_va, gb.predict_proba(val_f)).summary(), "n_params", gb.n_params())
 
-    pd.DataFrame(search_gb.results).to_csv(RESULTS / "search_gb.csv", index=False)
-    joblib.dump(gb, RESULTS / "gb.joblib")
+    pd.DataFrame(search_gb.results).to_csv(PROCESSED / f"search_gb{P}.csv", index=False)
+    joblib.dump(gb, PROCESSED / f"gb{P}.joblib")
     print(f"GB took: {time.time()-t_gb_0:.0f} s")
 
 
@@ -160,8 +167,8 @@ if RUN_CNN:
         cnn = TorchClassifier(CNN(in_channels=1), Trainer(cnn_config, class_weights=w), name=f"CNN {DURATIONS[v]}")
         cnn.fit(member_data(train_i, v), member_data(val_i, v))
         print(cnn.name, Metrics(y_va, cnn.predict_proba(member_data(val_i, v))).summary())
-        joblib.dump(cnn, RESULTS / f"cnn_{DURATIONS[v]}.joblib")
-        pd.DataFrame(cnn.trainer.history).to_csv(RESULTS / f"history_cnn_{DURATIONS[v]}.csv", index=False)
+        joblib.dump(cnn, PROCESSED / f"cnn_{DURATIONS[v]}.joblib")
+        pd.DataFrame(cnn.trainer.history).to_csv(PROCESSED / f"history_cnn_{DURATIONS[v]}.csv", index=False)
     print(f"cnn single took: {time.time()-t_cnn1_0:.0f} s")
 
 
@@ -171,8 +178,8 @@ if RUN_MULTIVIEW:
     mv = TorchClassifier(MultiViewCNN(n_views=4), Trainer(cnn_config, class_weights=w), name="MultiViewCNN")
     mv.fit(train_i, val_i)
     print("MultiViewCNN", Metrics(y_va, mv.predict_proba(val_i)).summary())
-    joblib.dump(mv, RESULTS / "multiview.joblib")
-    pd.DataFrame(mv.trainer.history).to_csv(RESULTS / "history_multiview.csv", index=False)
+    joblib.dump(mv, PROCESSED / "multiview.joblib")
+    pd.DataFrame(mv.trainer.history).to_csv(PROCESSED / "history_multiview.csv", index=False)
     print(f"multiview took: {time.time()-t_mv_0:.0f} s")
 
 
@@ -181,7 +188,7 @@ if RUN_ENSEMBLES:
     # the 4 single-view CNNs saved by RUN_CNN
     members = []
     for d in DURATIONS:
-        members.append(joblib.load(RESULTS / f"cnn_{d}.joblib"))
+        members.append(joblib.load(PROCESSED / f"cnn_{d}.joblib"))
 
     vote = SoftVoting(members, views=[0, 1, 2, 3])
     print("soft voting", Metrics(y_va, vote.predict_proba(val_i)).summary())
@@ -189,7 +196,7 @@ if RUN_ENSEMBLES:
 
     stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
     print("stacking", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
-    joblib.dump(stack, RESULTS / "stacking.joblib")
+    joblib.dump(stack, PROCESSED / "stacking.joblib")
 
 
 
@@ -199,32 +206,32 @@ if RUN_TEST:
     rows = []
     # load all models from results and run it on the test data
     test_models = []
-    test_models.append(("LR", joblib.load(RESULTS / "lr.joblib"), test_f))
-    test_models.append(("FFNN", joblib.load(RESULTS / "ffnn.joblib"), test_f))
-    test_models.append(("RF", joblib.load(RESULTS / "rf.joblib"), test_f))
-    test_models.append(("HistGB", joblib.load(RESULTS / "gb.joblib"), test_f))
+    test_models.append(("LR", joblib.load(PROCESSED / f"lr{P}.joblib"), test_f))
+    test_models.append(("FFNN", joblib.load(PROCESSED / f"ffnn{P}.joblib"), test_f))
+    test_models.append(("RF", joblib.load(PROCESSED / f"rf{P}.joblib"), test_f))
+    test_models.append(("HistGB", joblib.load(PROCESSED / f"gb{P}.joblib"), test_f))
     members = []
     for v in range(4):
-        cnn = joblib.load(RESULTS / f"cnn_{DURATIONS[v]}.joblib")
+        cnn = joblib.load(PROCESSED / f"cnn_{DURATIONS[v]}.joblib")
         members.append(cnn)
         test_models.append((f"CNN {DURATIONS[v]} s", cnn, member_data(test_i, v)))
-    test_models.append(("MultiViewCNN", joblib.load(RESULTS / "multiview.joblib"), test_i))
+    test_models.append(("MultiViewCNN", joblib.load(PROCESSED / "multiview.joblib"), test_i))
     test_models.append(("softvoting", SoftVoting(members, views=[0, 1, 2, 3]), test_i))
-    test_models.append(("stacking", joblib.load(RESULTS / "stacking.joblib"), test_i))
+    test_models.append(("stacking", joblib.load(PROCESSED / "stacking.joblib"), test_i))
 
     for name, model, test_data in test_models:
         m = Metrics(y_te, model.predict_proba(test_data), data.classes)
         rows.append({"model": name, **m.summary(), "n_params": model.n_params()})
-        # print(name, m.summary())
+        file_name = name.replace(" ", "_")
+        m.per_class_report().to_csv(PROCESSED / f"per_class_{file_name}.csv")
 
         ax = m.plot_confusion_matrix()
-        # print(1)
         ax.set_title(f"{name} (test)")
-        plt.savefig(RESULTS / f"confusion_{name}.png", dpi=150, bbox_inches="tight")
+        plt.savefig(RESULTS / f"confusion_{file_name}.png", dpi=150, bbox_inches="tight")
         plt.close()
 
     table = pd.DataFrame(rows)
-    table.to_csv(RESULTS / "test_results.csv", index=False)
+    table.to_csv(PROCESSED / "test_results.csv", index=False)
     print(table.round(3).to_string(index=False))
 
 
