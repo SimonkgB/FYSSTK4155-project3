@@ -286,8 +286,26 @@ if RUN_TEST:
     for ax, n in zip(axes.ravel(), picks):
         ax.imshow(test_i.x[n, 1], cmap="gray", aspect="auto")
         ax.set_title(f"true: {data.classes[m.y_true[n]]}\npred: {data.classes[m.y_pred[n]]}", fontsize=9)
+        ax.axis("off")
     plt.savefig(RESULTS / "misclassified_multiview.png", dpi=150, bbox_inches="tight")
     plt.close()
+
+    # random forest feature importances
+    rf = joblib.load(PROCESSED / f"rf{P}.joblib")
+    h = test_i.x.shape[2] // config.pool
+    w = test_i.x.shape[3] // config.pool
+    imp = rf.estimator.feature_importances_.reshape(len(DURATIONS), h, w)
+    fig, axes = plt.subplots(1, len(DURATIONS), figsize=(10, 3))
+    for v, ax in enumerate(axes):
+        im = ax.imshow(imp[v], cmap="magma", vmin=0, vmax=imp.max(), aspect="auto")
+        ax.set_title(f"{DURATIONS[v]} s")
+        ax.axis("off")
+    fig.colorbar(im, ax=axes)
+    plt.savefig(RESULTS / "rf_importance.png")
+    plt.close()
+
+
+
 
 
 
