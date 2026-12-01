@@ -11,6 +11,17 @@ from dataclasses import replace
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 
+import time
+
+
+# which steps to run; a step that is off is skipped, later steps load its saved models
+RUN_LR = True
+RUN_FFNN = True
+RUN_TREES = True
+RUN_CNN = True
+RUN_MULTIVIEW = True
+RUN_ENSEMBLES = True
+
 
 config = Config(views=DURATIONS, epochs=60)
 set_seed(config.seed)
@@ -24,79 +35,137 @@ train_i, val_i, _ = build_datasets(data, flat=False)
 w = class_weights(train_f.y.numpy())
 y_va = val_f.y.numpy()
 
+# CNn gets its own config (super slow)
+cnn_config = replace(config, lr=1e-3, weight_decay=1e-4)
 
 
 
-# lr hyperparameter search
-def build(params):
-    cfg = replace(config, **params)
-    return TorchClassifier(LogisticRegressionNet(train_f.x.shape[1]),
-                           Trainer(cfg, class_weights=w), name=f"LR {params}")
+if RUN_LR:
+    t_lr_0 = time.time()
+    # lr hyperparameter search
+    def build(params):
+        cfg = replace(config, **params)
+        return TorchClassifier(LogisticRegressionNet(train_f.x.shape[1]),
+                               Trainer(cfg, class_weights=w), name=f"LR {params}")
 
-search = HyperparameterSearch(build, {"lr": [1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-4, 1e-3]})
-search.run(train_f, val_f)
-best_config = replace(config, **search.best_params)
-print("search best:", search.best_params)
-for row in search.results:
-    print(row["lr"], row["weight_decay"], row["macro_f1"])
+    search = HyperparameterSearch(build, {"lr": [1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-4, 1e-3]})
+    search.run(train_f, val_f)
+    print("search best:", search.best_params)
+    for row in search.results:
+        print(row["lr"], row["weight_decay"], row["macro_f1"])
 
-lr = search.best_model
-print("LR", Metrics(y_va, lr.predict_proba(val_f)).summary())
+    lr = search.best_model
+    print("LR", Metrics(y_va, lr.predict_proba(val_f)).summary())
 
-pd.DataFrame(search.results).to_csv("search_lr.csv", index=False)
-joblib.dump(search.best_model, "lr.joblib")
-
-
-# FFNN
-net = FFNN(train_f.x.shape[1], hidden=(128,), activation="relu", n_classes=N_CLASSES)
-ffnn = TorchClassifier(net, Trainer(config, class_weights=w), name="FFNN")
-ffnn.fit(train_f, val_f)
-print("FFNN", Metrics(y_va, ffnn.predict_proba(val_f)).summary())
+    pd.DataFrame(search.results).to_csv("search_lr.csv", index=False)
+    joblib.dump(lr, "lr.joblib")
+    pd.DataFrame(lr.trainer.history).to_csv("history_lr.csv", index=False)
+    print(f"LR took: {time.time()-t_lr_0:.3} s")
 
 
+if RUN_FFNN:
+    # FFNN hyperparam  search
+    t_ffnn_0 = time.time()
+    def build_ffnn(params):
+        cfg = replace(config, lr=params["lr"])
+        net = FFNN(train_f.x.shape[1], hidden=params["hidden"], activation="relu", n_classes=N_CLASSES)
+        return TorchClassifier(net, Trainer(cfg, class_weights=w), name=f"FFNN {params}")
 
+    search_ffnn = HyperparameterSearch(build_ffnn, {"hidden": [(128,), (256, 128)], "lr": [1e-4, 1e-3]})
+    search_ffnn.run(train_f, val_f)
+    print("FFNN search best:", search_ffnn.best_params)
 
-# sklearn models through SklearnClassifier
-sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=200), name="LR (sklearn)")
-sk_lr.fit(train_f, val_f)
-print("LR (sklearn)", Metrics(y_va, sk_lr.predict_proba(val_f)).summary(), "n_params", sk_lr.n_params())
+    ffnn = search_ffnn.best_model
+    print("FFNN", Metrics(y_va, ffnn.predict_proba(val_f)).summary())
 
-rf = SklearnClassifier(RandomForestClassifier(n_estimators=20, class_weight="balanced", n_jobs=-1,
-                                            random_state=config.seed), name="RF")
-rf.fit(train_f, val_f)
-print("RF", Metrics(y_va, rf.predict_proba(val_f)).summary(), "n_params", rf.n_params())
-
-gb = SklearnClassifier(HistGradientBoostingClassifier(max_iter=5, class_weight="balanced",
-                                                random_state=config.seed), name="HistGB")
-gb.fit(train_f, val_f)
-print("HistGB", Metrics(y_va, gb.predict_proba(val_f)).summary(), "n_params", gb.n_params())
-
+    pd.DataFrame(search_ffnn.results).to_csv("search_ffnn.csv", index=False)
+    joblib.dump(ffnn, "ffnn.joblib")
+    pd.DataFrame(ffnn.trainer.history).to_csv("history_ffnn.csv", index=False)
+    print(f"FFNN took: {time.time()-t_ffnn_0:.3} s")
 
 
 
-# one single-view CNN per window
-members = []
-for v in range(4):
-    cnn = TorchClassifier(CNN(in_channels=1), Trainer(config, class_weights=w), name=f"CNN {DURATIONS[v]}")
-    cnn.fit(member_data(train_i, v), member_data(val_i, v))
-    members.append(cnn)
-    print(cnn.name, Metrics(y_va, cnn.predict_proba(member_data(val_i, v))).summary())
+if RUN_TREES:
+    # sklearn models through SklearnClassifier
+    t_skc_0 = time.time()
+    sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=200), name="LR (sklearn)")
+    sk_lr.fit(train_f, val_f)
+    print("LR (sklearn)", Metrics(y_va, sk_lr.predict_proba(val_f)).summary(), "n_params", sk_lr.n_params())
 
-# multiviewCNN
-mv = TorchClassifier(MultiViewCNN(n_views=4), Trainer(config, class_weights=w), name="MultiViewCNN")
-mv.fit(train_i, val_i)
-print("MultiViewCNN", Metrics(y_va, mv.predict_proba(val_i)).summary())
+    # rf hyperparam search
+    def build_rf(params):
+        est = RandomForestClassifier(**params, class_weight="balanced", n_jobs=-1, random_state=config.seed)
+        return SklearnClassifier(est, name=f"RF {params}")
+
+    search_rf = HyperparameterSearch(build_rf, {"n_estimators": [200, 500], "max_depth": [None, 20]})
+    search_rf.run(train_f, val_f)
+    print("RF search best:", search_rf.best_params)
+
+    rf = search_rf.best_model
+    print("RF", Metrics(y_va, rf.predict_proba(val_f)).summary(), "n_params", rf.n_params())
+
+    pd.DataFrame(search_rf.results).to_csv("search_rf.csv", index=False)
+    joblib.dump(rf, "rf.joblib")
+    print(f"RF took: {time.time()-t_skc_0:.3} s")
+
+    # gb hyperparam search
+    t_gb_0 = time.time()
+    def build_gb(params):
+        est = HistGradientBoostingClassifier(**params, max_iter=200, early_stopping=True,
+                                             class_weight="balanced", random_state=config.seed)
+        return SklearnClassifier(est, name=f"HistGB {params}")
+
+    search_gb = HyperparameterSearch(build_gb, {"learning_rate": [0.05, 0.1], "max_depth": [None, 6]})
+    search_gb.run(train_f, val_f)
+    print("HistGB search best:", search_gb.best_params)
+
+    gb = search_gb.best_model
+    print("HistGB", Metrics(y_va, gb.predict_proba(val_f)).summary(), "n_params", gb.n_params())
+
+    pd.DataFrame(search_gb.results).to_csv("search_gb.csv", index=False)
+    joblib.dump(gb, "gb.joblib")
+    print(f"GB took: {time.time()-t_gb_0:.3} s")
 
 
 
+if RUN_CNN:
+    t_cnn1_0 = time.time()
+    # one single-view CNN per window
+    for v in range(4):
+        cnn = TorchClassifier(CNN(in_channels=1), Trainer(cnn_config, class_weights=w), name=f"CNN {DURATIONS[v]}")
+        cnn.fit(member_data(train_i, v), member_data(val_i, v))
+        print(cnn.name, Metrics(y_va, cnn.predict_proba(member_data(val_i, v))).summary())
+        joblib.dump(cnn, f"cnn_{DURATIONS[v]}.joblib")
+        pd.DataFrame(cnn.trainer.history).to_csv(f"history_cnn_{DURATIONS[v]}.csv", index=False)
+    print(f"cnn single took: {time.time()-t_cnn1_0:.3} s")
 
-# ensembles
-vote = SoftVoting(members, views=[0, 1, 2, 3])
-print("soft voting", Metrics(y_va, vote.predict_proba(val_i)).summary())
-print(vote.error_correlation(val_i).round(2))
 
-stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
-print("stacking", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
+if RUN_MULTIVIEW:
+    t_mv_0 = time.time()
+    # multiviewCNN
+    mv = TorchClassifier(MultiViewCNN(n_views=4), Trainer(cnn_config, class_weights=w), name="MultiViewCNN")
+    mv.fit(train_i, val_i)
+    print("MultiViewCNN", Metrics(y_va, mv.predict_proba(val_i)).summary())
+    joblib.dump(mv, "multiview.joblib")
+    pd.DataFrame(mv.trainer.history).to_csv("history_multiview.csv", index=False)
+    print(f"multiview took: {time.time()-t_mv_0:.3} s")
+
+
+
+if RUN_ENSEMBLES:
+    # the 4 single-view CNNs saved by RUN_CNN (that step can be off in this run)
+    members = []
+    for d in DURATIONS:
+        members.append(joblib.load(f"cnn_{d}.joblib"))
+
+    vote = SoftVoting(members, views=[0, 1, 2, 3])
+    print("soft voting", Metrics(y_va, vote.predict_proba(val_i)).summary())
+    print(vote.error_correlation(val_i).round(3))
+
+    stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
+    print("stacking", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
+    joblib.dump(stack, "stacking.joblib")
+
 
 
 
