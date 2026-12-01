@@ -98,34 +98,6 @@ class Metrics:
         ax.figure.colorbar(im, ax=ax)
         return ax
 
-    def plot_roc(self, ax=None, per_class: bool = True, label: str = ""):
-        """ Plot both one v all or several models in one plot."""
-        import matplotlib.pyplot as plt
-        from sklearn.metrics import roc_curve
-        if ax is None:
-            _, ax = plt.subplots(figsize=(7, 6))
-        if per_class:
-            auc = self.roc_auc()
-            for k, name in zip(self.labels, self.class_names):
-                is_k = self.y_true == k
-                if not is_k.any():
-                    continue
-                fpr, tpr, _ = roc_curve(is_k, self.proba[:, k])
-                linestyle = ["-", "--", ":", "-."][k // 7]     # 7 colours: new line style every 7 classes
-                ax.plot(fpr, tpr, lw=1, linestyle=linestyle, label=f"{name} ({auc[name]:.3f})")
-        else:
-            onehot = np.eye(self.n_classes)[self.y_true]
-            fpr, tpr, _ = roc_curve(onehot.ravel(), self.proba.ravel())
-            auc = roc_auc_score(onehot.ravel(), self.proba.ravel())
-            ax.plot(fpr, tpr, label=f"{label} (micro AUC {auc:.3f})")
-        ax.plot([0, 1], [0, 1], "k:", lw=1)
-        ax.set_xscale("log")
-        ax.set_xlim(1e-4, 1)
-        ax.set_xlabel("false positive rate")
-        ax.set_ylabel("true positive rate")
-        ax.legend(fontsize=6, ncol=2, **legend_style)
-        return ax
-
 
 
 
