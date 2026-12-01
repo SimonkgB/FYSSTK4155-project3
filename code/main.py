@@ -14,6 +14,11 @@ from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassif
 import time
 from pathlib import Path
 
+
+import torch
+torch.set_num_threads(16)
+
+
 RESULTS = Path("results")
 RESULTS.mkdir(parents=True, exist_ok=True)
 
@@ -26,8 +31,9 @@ it added RESULTS/ infront
 
 
 RUN_LR = False
-RUN_FFNN = True
+RUN_FFNN = False
 RUN_TREES = False
+RUN_GB = True
 RUN_CNN = False
 RUN_MULTIVIEW = False
 RUN_ENSEMBLES = False
@@ -94,11 +100,10 @@ if RUN_FFNN:
     print(f"FFNN took: {time.time()-t_ffnn_0:.3} s")
 
 
-
 if RUN_TREES:
     # sklearn models through SklearnClassifier
     t_skc_0 = time.time()
-    sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=200), name="LR (sklearn)")
+    sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=10), name="LR (sklearn)")
     sk_lr.fit(train_f, val_f)
     print("LR (sklearn)", Metrics(y_va, sk_lr.predict_proba(val_f)).summary(), "n_params", sk_lr.n_params())
 
@@ -118,10 +123,11 @@ if RUN_TREES:
     joblib.dump(rf, RESULTS / "rf.joblib")
     print(f"RF took: {time.time()-t_skc_0:.3} s")
 
+if RUN_GB:
     # gb hyperparam search
     t_gb_0 = time.time()
     def build_gb(params):
-        est = HistGradientBoostingClassifier(**params, max_iter=200, early_stopping=True,
+        est = HistGradientBoostingClassifier(**params, max_iter=1, early_stopping=True,
                                              class_weight="balanced", random_state=config.seed)
         return SklearnClassifier(est, name=f"HistGB {params}")
 
@@ -181,6 +187,9 @@ if RUN_ENSEMBLES:
 # Note:
 # running FFNN on the node with 400 cores and 1.5TB mem it is SUPER slow, sooooooooooooooo.
 # we need to figure out a balancing for all runns :/
+# wile the FFNN was super slow on the node
+# rf took 4.92 s vs 43.2 s (max iter 10) so very good for it
+# it seems like gb runs on ~1 core, so node is .... hmm
 
 
 
