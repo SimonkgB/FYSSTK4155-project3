@@ -5,12 +5,14 @@ from Networks import LogisticRegressionNet, FFNN, CNN, MultiViewCNN
 from evaluation import Metrics, HyperparameterSearch
 from ensamble import SoftVoting, Stacking, member_data
 
+import pandas as pd
+import joblib
 from dataclasses import replace
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 
 
-config = Config(views=DURATIONS, epochs=1)
+config = Config(views=DURATIONS, epochs=60)
 set_seed(config.seed)
 data = GravitySpyData(config)
 data.load()
@@ -25,36 +27,24 @@ y_va = val_f.y.numpy()
 
 
 
-# small training subsets so it runs fast
-train_f = GlitchDataset(train_f.x[:500], train_f.y[:500])
-train_i = GlitchDataset(train_i.x[:500], train_i.y[:500])
-
-
-
-
-
-
-# LR
-lr = TorchClassifier(LogisticRegressionNet(train_f.x.shape[1]), Trainer(config, class_weights=w), name="LR")
-lr.fit(train_f, val_f)
-print("LR", Metrics(y_va, lr.predict_proba(val_f)).summary())
-
-
-
-
-# hyperparameter search,,, tiny
+# lr hyperparameter search
 def build(params):
     cfg = replace(config, **params)
     return TorchClassifier(LogisticRegressionNet(train_f.x.shape[1]),
                            Trainer(cfg, class_weights=w), name=f"LR {params}")
 
-search = HyperparameterSearch(build, {"lr": [1e-3, 1e-2]})
+search = HyperparameterSearch(build, {"lr": [1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-4, 1e-3]})
 search.run(train_f, val_f)
 best_config = replace(config, **search.best_params)
 print("search best:", search.best_params)
 for row in search.results:
-    print(row["lr"], row["macro_f1"])
+    print(row["lr"], row["weight_decay"], row["macro_f1"])
 
+lr = search.best_model
+print("LR", Metrics(y_va, lr.predict_proba(val_f)).summary())
+
+pd.DataFrame(search.results).to_csv("search_lr.csv", index=False)
+joblib.dump(search.best_model, "lr.joblib")
 
 
 # FFNN

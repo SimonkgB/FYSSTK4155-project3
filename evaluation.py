@@ -119,11 +119,11 @@ class HyperparameterSearch:
                 row["best_epoch"] = trainer.best_epoch
             self.results.append(row)
 
-            print(f"[{i}/{len(combos)}] {params}  {self.score} = {summary[self.score]:.3})")
+            print(f"[{i}/{len(combos)}] {params} {self.score} = {summary[self.score]:.3}")
 
             if sign * summary[self.score] > best:
                 best, self.best_params, self.best_model = sign * summary[self.score], params, model
-
+        return self.best_params
 
 
 
