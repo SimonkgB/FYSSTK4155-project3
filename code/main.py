@@ -32,7 +32,7 @@ it added RESULTS/ infront
 
 RUN_LR = False
 RUN_FFNN = False
-RUN_TREES = False
+RUN_TREES = True
 RUN_GB = True
 RUN_CNN = False
 RUN_MULTIVIEW = False
@@ -103,7 +103,7 @@ if RUN_FFNN:
 if RUN_TREES:
     # sklearn models through SklearnClassifier
     t_skc_0 = time.time()
-    sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=10), name="LR (sklearn)")
+    sk_lr = SklearnClassifier(LogisticRegression(class_weight="balanced", max_iter=200), name="LR (sklearn)")
     sk_lr.fit(train_f, val_f)
     print("LR (sklearn)", Metrics(y_va, sk_lr.predict_proba(val_f)).summary(), "n_params", sk_lr.n_params())
 
@@ -137,7 +137,7 @@ if RUN_GB:
         note: i dont know if ill have time to look for a description if its exaclty what it said was the problem
         -but it fixed it, this will prob reduce the models performance, but will have to do.
         """
-        est = HistGradientBoostingClassifier(**params, max_iter=1, early_stopping=True,
+        est = HistGradientBoostingClassifier(**params, max_iter=200, early_stopping=True,
                                             random_state=config.seed)
         return SklearnClassifier(est, name=f"HistGB {params}")
 
