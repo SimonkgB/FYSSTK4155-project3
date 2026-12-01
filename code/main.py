@@ -27,14 +27,15 @@ for: replaced all the relative paths that was originally just the file name, but
 it added RESULTS/ infront
 """
 
-
+# i think all of these will always stay on False locally, but the inverse for the node
 RUN_LR = False
 RUN_FFNN = False
-RUN_TREES = True
-RUN_GB = True
+RUN_TREES = False
+RUN_GB = False
 RUN_CNN = False
 RUN_MULTIVIEW = False
 RUN_ENSEMBLES = False
+RUN_TEST = True
 
 
 config = Config(views=DURATIONS, epochs=60)
@@ -44,8 +45,8 @@ data.load()
 
 
 # flat data for LR / FFNN, images for the CNN
-train_f, val_f, _ = build_datasets(data, flat=True, pool=config.pool)
-train_i, val_i, _ = build_datasets(data, flat=False)
+train_f, val_f, test_f = build_datasets(data, flat=True, pool=config.pool)
+train_i, val_i, test_i = build_datasets(data, flat=False)
 w = class_weights(train_f.y.numpy())
 y_va = val_f.y.numpy()
 
@@ -189,6 +190,33 @@ if RUN_ENSEMBLES:
     stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
     print("stacking", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
     joblib.dump(stack, RESULTS / "stacking.joblib")
+
+
+
+if RUN_TEST:
+    import matplotlib.pyplot as plt
+    y_te = test_f.y.numpy()
+    rows = []
+    # load all models from results and run it on the test data
+    test_models = []
+    test_models.append(("LR", joblib.load(RESULTS / "lr.joblib"), test_f))
+    test_models.append(("FFNN", joblib.load(RESULTS / "ffnn.joblib"), test_f))
+    test_models.append(("RF", joblib.load(RESULTS / "rf.joblib"), test_f))
+    test_models.append(("HistGB", joblib.load(RESULTS / "gb.joblib"), test_f))
+    members = []
+    for name, model, test_data in test_models:
+        m = Metrics(y_te, model.predict_proba(test_data), data.classes)
+        rows.append({"model": name, **m.summary(), "n_params": model.n_params()})
+
+        ax = m.plot_confusion_matrix()
+        # print(1)
+        ax.set_title(f"{name} (test)")
+        plt.savefig(RESULTS / f"confusion_{name}.png")
+        plt.close()
+
+    table = pd.DataFrame(rows)
+    table.to_csv(RESULTS / "test_results.csv", index=False)
+    print(table.round(3).to_string(index=False))
 
 
 

@@ -70,6 +70,16 @@ class Metrics:
         return {"accuracy": acc, "accuracy_se": se, "balanced_accuracy": self.balanced_accuracy(),
                         "macro_f1": self.macro_f1(), "roc_auc_macro": self.roc_auc()["macro"], "log_loss": self.log_loss()}
 
+    def plot_confusion_matrix(self, ax=None, normalize: bool = True):
+        """Heat map of the confusion matrix"""
+        import matplotlib.pyplot as plt
+        if ax is None:
+            _, ax = plt.subplots(figsize=(9, 8))
+        C = self.confusion_matrix(normalize)
+        im = ax.imshow(C, cmap="Blues", vmin=0, vmax=1)
+        ax.figure.colorbar(im, ax=ax)
+        return ax
+
 
 
 
