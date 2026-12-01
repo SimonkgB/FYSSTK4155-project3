@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 # from plot_style import plot_style
-plot_style()
+# plot_style()
 
 torch.set_num_threads(16)
 
