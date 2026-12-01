@@ -282,14 +282,12 @@ if RUN_TEST:
     wrong = np.where(m.y_pred != m.y_true)[0]
     rng = np.random.default_rng(config.seed)
     picks = rng.choice(wrong, size=12, replace=False)
-    fig, axes = plt.subplots(3, 4)
+    fig, axes = plt.subplots(3, 4, figsize=(12, 8))
     for ax, n in zip(axes.ravel(), picks):
-        ax.imshow(test_i.x[n, 1], cmap="gray")
-    plt.savefig(RESULTS / "misclassified_multiview.png")
+        ax.imshow(test_i.x[n, 1], cmap="gray", aspect="auto")
+        ax.set_title(f"true: {data.classes[m.y_true[n]]}\npred: {data.classes[m.y_pred[n]]}", fontsize=9)
+    plt.savefig(RESULTS / "misclassified_multiview.png", dpi=150, bbox_inches="tight")
     plt.close()
-
-
-
 
 
 
