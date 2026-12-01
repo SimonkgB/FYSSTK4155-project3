@@ -18,13 +18,19 @@ RESULTS = Path("results")
 RESULTS.mkdir(parents=True, exist_ok=True)
 
 
+"""
+AI used: UiO GPT: Qwen 3.8 (Alibaba)
+for: replaced all the relative paths that was originally just the file name, but
+it added RESULTS/ infront
+"""
 
-RUN_LR = True
+
+RUN_LR = False
 RUN_FFNN = True
 RUN_TREES = True
-RUN_CNN = True
-RUN_MULTIVIEW = True
-RUN_ENSEMBLES = True
+RUN_CNN = False
+RUN_MULTIVIEW = False
+RUN_ENSEMBLES = False
 
 
 config = Config(views=DURATIONS, epochs=60)
@@ -61,9 +67,9 @@ if RUN_LR:
     lr = search.best_model
     print("LR", Metrics(y_va, lr.predict_proba(val_f)).summary())
 
-    pd.DataFrame(search.results).to_csv("search_lr.csv", index=False)
-    joblib.dump(lr, "lr.joblib")
-    pd.DataFrame(lr.trainer.history).to_csv("history_lr.csv", index=False)
+    pd.DataFrame(search.results).to_csv(RESULTS / "search_lr.csv", index=False)
+    joblib.dump(lr, RESULTS / "lr.joblib")
+    pd.DataFrame(lr.trainer.history).to_csv(RESULTS / "history_lr.csv", index=False)
     print(f"LR took: {time.time()-t_lr_0:.3} s")
 
 
@@ -82,9 +88,9 @@ if RUN_FFNN:
     ffnn = search_ffnn.best_model
     print("FFNN", Metrics(y_va, ffnn.predict_proba(val_f)).summary())
 
-    pd.DataFrame(search_ffnn.results).to_csv("search_ffnn.csv", index=False)
-    joblib.dump(ffnn, "ffnn.joblib")
-    pd.DataFrame(ffnn.trainer.history).to_csv("history_ffnn.csv", index=False)
+    pd.DataFrame(search_ffnn.results).to_csv(RESULTS / "search_ffnn.csv", index=False)
+    joblib.dump(ffnn, RESULTS / "ffnn.joblib")
+    pd.DataFrame(ffnn.trainer.history).to_csv(RESULTS / "history_ffnn.csv", index=False)
     print(f"FFNN took: {time.time()-t_ffnn_0:.3} s")
 
 
@@ -108,8 +114,8 @@ if RUN_TREES:
     rf = search_rf.best_model
     print("RF", Metrics(y_va, rf.predict_proba(val_f)).summary(), "n_params", rf.n_params())
 
-    pd.DataFrame(search_rf.results).to_csv("search_rf.csv", index=False)
-    joblib.dump(rf, "rf.joblib")
+    pd.DataFrame(search_rf.results).to_csv(RESULTS / "search_rf.csv", index=False)
+    joblib.dump(rf, RESULTS / "rf.joblib")
     print(f"RF took: {time.time()-t_skc_0:.3} s")
 
     # gb hyperparam search
@@ -126,8 +132,8 @@ if RUN_TREES:
     gb = search_gb.best_model
     print("HistGB", Metrics(y_va, gb.predict_proba(val_f)).summary(), "n_params", gb.n_params())
 
-    pd.DataFrame(search_gb.results).to_csv("search_gb.csv", index=False)
-    joblib.dump(gb, "gb.joblib")
+    pd.DataFrame(search_gb.results).to_csv(RESULTS / "search_gb.csv", index=False)
+    joblib.dump(gb, RESULTS / "gb.joblib")
     print(f"GB took: {time.time()-t_gb_0:.3} s")
 
 
@@ -139,8 +145,8 @@ if RUN_CNN:
         cnn = TorchClassifier(CNN(in_channels=1), Trainer(cnn_config, class_weights=w), name=f"CNN {DURATIONS[v]}")
         cnn.fit(member_data(train_i, v), member_data(val_i, v))
         print(cnn.name, Metrics(y_va, cnn.predict_proba(member_data(val_i, v))).summary())
-        joblib.dump(cnn, f"cnn_{DURATIONS[v]}.joblib")
-        pd.DataFrame(cnn.trainer.history).to_csv(f"history_cnn_{DURATIONS[v]}.csv", index=False)
+        joblib.dump(cnn, RESULTS / f"cnn_{DURATIONS[v]}.joblib")
+        pd.DataFrame(cnn.trainer.history).to_csv(RESULTS / f"history_cnn_{DURATIONS[v]}.csv", index=False)
     print(f"cnn single took: {time.time()-t_cnn1_0:.3} s")
 
 
@@ -150,8 +156,8 @@ if RUN_MULTIVIEW:
     mv = TorchClassifier(MultiViewCNN(n_views=4), Trainer(cnn_config, class_weights=w), name="MultiViewCNN")
     mv.fit(train_i, val_i)
     print("MultiViewCNN", Metrics(y_va, mv.predict_proba(val_i)).summary())
-    joblib.dump(mv, "multiview.joblib")
-    pd.DataFrame(mv.trainer.history).to_csv("history_multiview.csv", index=False)
+    joblib.dump(mv, RESULTS / "multiview.joblib")
+    pd.DataFrame(mv.trainer.history).to_csv(RESULTS / "history_multiview.csv", index=False)
     print(f"multiview took: {time.time()-t_mv_0:.3} s")
 
 
@@ -160,7 +166,7 @@ if RUN_ENSEMBLES:
     # the 4 single-view CNNs saved by RUN_CNN
     members = []
     for d in DURATIONS:
-        members.append(joblib.load(f"cnn_{d}.joblib"))
+        members.append(joblib.load(RESULTS / f"cnn_{d}.joblib"))
 
     vote = SoftVoting(members, views=[0, 1, 2, 3])
     print("soft voting", Metrics(y_va, vote.predict_proba(val_i)).summary())
@@ -168,7 +174,7 @@ if RUN_ENSEMBLES:
 
     stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
     print("stacking", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
-    joblib.dump(stack, "stacking.joblib")
+    joblib.dump(stack, RESULTS / "stacking.joblib")
 
 
 
