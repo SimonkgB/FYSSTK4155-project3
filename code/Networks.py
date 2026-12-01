@@ -135,6 +135,29 @@ class MultiViewCNN(nn.Module):
         return self.head(z)
 
 
+class SoftVotingCNN(nn.Module):
+    def __init__(self, n_views:int = 4, n_classes: int = N_CLASSES):
+        
+        super().__init__()
+ 
+        self.n_views = n_views 
+        self.branches = nn.ModuleList([CNN(in_channels=1,n_classes=n_classes) for _ in range(n_views)])
+
+        def forward(self,x):
+
+            logits = [ cnn(x[:,v:v+1]) for v,cnn in enumerate(self.branches) ]
+
+            return torch.stack(logits,dim=1)
+
+        def predict_prob(self,x):
+
+            logits          = self(x)
+            probabilities   = torch.softmax(logits,dim=-1)
+
+            return probabilities.mean(dim=1)
+        
+        
+    
 
 
 
