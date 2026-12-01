@@ -77,6 +77,10 @@ class Metrics:
             _, ax = plt.subplots(figsize=(9, 8))
         C = self.confusion_matrix(normalize)
         im = ax.imshow(C, cmap="Blues", vmin=0, vmax=1)
+        ax.set_xticks(self.labels, self.class_names, rotation=90, fontsize=12)
+        ax.set_yticks(self.labels, self.class_names, fontsize=12)
+        ax.set_xlabel("Predicted class")
+        ax.set_ylabel("True class")
         ax.figure.colorbar(im, ax=ax)
         return ax
 

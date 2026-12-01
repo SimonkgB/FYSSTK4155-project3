@@ -204,9 +204,18 @@ if RUN_TEST:
     test_models.append(("RF", joblib.load(RESULTS / "rf.joblib"), test_f))
     test_models.append(("HistGB", joblib.load(RESULTS / "gb.joblib"), test_f))
     members = []
+    for v in range(4):
+        cnn = joblib.load(RESULTS / f"cnn_{DURATIONS[v]}.joblib")
+        members.append(cnn)
+        test_models.append((f"CNN {DURATIONS[v]} s", cnn, member_data(test_i, v)))
+    test_models.append(("MultiViewCNN", joblib.load(RESULTS / "multiview.joblib"), test_i))
+    test_models.append(("softvoting", SoftVoting(members, views=[0, 1, 2, 3]), test_i))
+    test_models.append(("stacking", joblib.load(RESULTS / "stacking.joblib"), test_i))
+
     for name, model, test_data in test_models:
         m = Metrics(y_te, model.predict_proba(test_data), data.classes)
         rows.append({"model": name, **m.summary(), "n_params": model.n_params()})
+        # print(name, m.summary())
 
         ax = m.plot_confusion_matrix()
         # print(1)
