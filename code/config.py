@@ -9,6 +9,20 @@ N_CLASSES = 22
 BLANK_STD = 0.015
 
 
+"""
+# learning
+dataclass is a decorator that automaticcly creates a 'template' class, see:
+@dataclass
+class Config:
+    seed: int = 2026
+    epochs: int = 50
+
+class Config:
+    def __init__(self, seed=2026, epochs=50):
+        self.seed = seed
+        self.epochs = epochs
+"""
+
 @dataclass
 class Config:
     h5_path: str = "./data/raw/trainingsetv1d1.h5"

@@ -111,7 +111,7 @@ class Metrics:
                 if not is_k.any():
                     continue
                 fpr, tpr, _ = roc_curve(is_k, self.proba[:, k])
-                linestyle = ["-", "--", ":", "-."][k // 7]     # 7 colours: new line style every 7 classes
+                linestyle = ["-", "--", ":", "-."][k // 7]
                 ax.plot(fpr, tpr, lw=1, linestyle=linestyle, label=f"{name} ({auc[name]:.3f})")
         else:
             onehot = np.eye(self.n_classes)[self.y_true]

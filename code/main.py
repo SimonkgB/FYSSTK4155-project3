@@ -47,8 +47,8 @@ RUN_GB = False
 RUN_CNN = False
 RUN_MULTIVIEW = False
 RUN_ENSEMBLES = False
-RUN_TEST = True
-RUN_PLOTS = True
+RUN_TEST = False
+RUN_PLOTS = False
 
 
 config = Config(views=DURATIONS, epochs=60)
@@ -62,6 +62,7 @@ data.load()
 train_f, val_f, test_f = build_datasets(data, flat=True, pool=config.pool)
 train_i, val_i, test_i = build_datasets(data, flat=False)
 w = class_weights(train_f.y.numpy())
+print(w)
 y_va = val_f.y.numpy()
 
 # CNn gets its own config (super slow)
@@ -388,17 +389,17 @@ if RUN_PLOTS:
 # final testings:
 ❯ python3 code/main.py
        model  accuracy  accuracy_se  balanced_accuracy  macro_f1  roc_auc_macro  log_loss  n_params
-          LR     0.914        0.008              0.8320.837          0.979     0.356   2094422
-        FFNN     0.943        0.007              0.8680.875          0.994     0.246  12188566
-          RF     0.917        0.008              0.8370.842          0.997     0.512    465562
-      HistGB     0.907        0.009              0.7840.781          0.989     0.403    140086
-   CNN 0.5 s     0.850        0.011              0.8650.784          0.988     0.623     24838
-   CNN 1.0 s     0.895        0.009              0.8880.822          0.992     0.459     24838
-   CNN 2.0 s     0.892        0.009              0.8790.803          0.990     0.467     24838
-   CNN 4.0 s     0.859        0.010              0.8570.788          0.990     0.552     24838
-MultiViewCNN     0.935        0.007              0.9330.887          0.997     0.241     99286
-  softvoting     0.907        0.009              0.8980.831          0.992     0.476     99352
-    stacking     0.935        0.007              0.8960.875          0.998     0.296    101310
+          LR     0.914        0.008              0.832     0.837          0.979     0.356   2094422
+        FFNN     0.943        0.007              0.868     0.875          0.994     0.246  12188566
+          RF     0.917        0.008              0.837     0.842          0.997     0.512    465562
+      HistGB     0.907        0.009              0.784     0.781          0.989     0.403    140086
+   CNN 0.5 s     0.850        0.011              0.865     0.784          0.988     0.623     24838
+   CNN 1.0 s     0.895        0.009              0.888     0.822          0.992     0.459     24838
+   CNN 2.0 s     0.892        0.009              0.879     0.803          0.990     0.467     24838
+   CNN 4.0 s     0.859        0.010              0.857     0.788          0.990     0.552     24838
+MultiViewCNN     0.935        0.007              0.933     0.887          0.997     0.241     99286
+  softvoting     0.907        0.009              0.898     0.831          0.992     0.476     99352
+    stacking     0.935        0.007              0.896     0.875          0.998     0.296    101310
 """
 
 

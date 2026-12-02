@@ -22,7 +22,10 @@ class GravitySpyData:
     def is_blank(views: np.ndarray, threshold: float = BLANK_STD) -> np.ndarray:
         """If an image is uniform or close to, the SD of the values
         in all pixels will be low, and will be cut out
-        returns (4,N) """
+        returns (4,N)
+        forgot to mention why: becuase of the gain differences i mentioned to you
+        where windows 0.5 and 1s might be clearly stronger than 2 and 4s
+        for now we just remove them, but if we need more data, we cant."""
         return views.std(axis=(-2, -1)) < threshold
 
     def _keep(self, all_views: np.ndarray) -> bool:
@@ -54,19 +57,26 @@ class GravitySpyData:
                 images = []
                 labels = []
                 ids = []
-                for y, cls in enumerate(self.classes): # ["Extremely_Loud",])
+                for y, cls in enumerate(self.classes):
                     g = f[cls][split]
                     for eid in sorted(g):
-                        all_views = np.stack([g[eid][f"{d}.png"][0] for d in DURATIONS])  # (4, 140, 170)
-                        if not self._keep(all_views):
+                        list_all_views = []
+                        for d in DURATIONS:
+                            list_all_views.append(g[eid][f"{d}.png"][0])
+                        single_event_all_views = np.stack(list_all_views)  # (4, 140, 170)
+                        if not self._keep(single_event_all_views):
                             self.removed.append((cls, split, eid))
                             continue
-                        images.append(all_views[idx])
+                        images.append(single_event_all_views[idx])
                         labels.append(y)
                         ids.append(eid)
                 self.data[split] = (np.stack(images).astype(np.float32),
                                     np.array(labels,dtype=np.int64),
                                     np.array(ids))
+                # this returns a tuple with th first idx being the all events split into each event
+                # where each event has 4 views and each view has 140x170 pixels.
+                # The second idx is the type of event observed as a number between 0 and 21, a "blip" or "No_glitch" etc
+                # the third idx is are all of the event names as an array so R0ncQY2JW4 etc.
 
 
     def split(self, name: str) -> tuple[np.ndarray, np.ndarray]:
@@ -103,6 +113,7 @@ class GlitchDataset(Dataset):
 
 def class_weights(y: np.ndarray, n_classes: int = N_CLASSES) -> torch.Tensor:
     counts = np.bincount(y, minlength=n_classes)
+    print(counts)
     return torch.tensor(len(y) / (n_classes * np.maximum(counts, 1)), dtype=torch.float32)
 
 
@@ -139,6 +150,7 @@ if __name__=="__main__":
     load_data = GravitySpyData(conf)
     load_data.load()
     images, labels = load_data.split("train")
+    print("events with different gains between windows and therefore removed from the set: ")
     print(load_data.blank_report())
     print(images.shape, images.dtype)   # (5457, 3, 140, 170) float32
     print(labels.shape, labels.dtype)   # (5457,) int64

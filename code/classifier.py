@@ -42,6 +42,7 @@ class Trainer:
         model.train()
         total = 0.0
         n = 0
+        # training loop
         for xb, yb in loader:
             self.optimizer.zero_grad()
             loss = self.loss_fn(model(xb), yb)
@@ -52,7 +53,10 @@ class Trainer:
         return total / n
 
     def evaluate(self, model: nn.Module, loader) -> tuple[float, float]:
-        """(loss, accuracy) not using gradient updates."""
+        """(loss, accuracy) not using gradient updates.
+        model.eval() to turn off dropout and batchnorm updates.
+        otherwise the loop for evaluation is the same as training, but saying eval and nograd
+        stops it from updating the -till now steps of the model"""
         model.eval()
         total = 0.0
         correct = 0
