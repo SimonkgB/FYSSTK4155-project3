@@ -295,16 +295,48 @@ if RUN_TEST:
     h = test_i.x.shape[2] // config.pool
     w = test_i.x.shape[3] // config.pool
     imp = rf.estimator.feature_importances_.reshape(len(DURATIONS), h, w)
-    fig, axes = plt.subplots(1, len(DURATIONS), figsize=(10, 3))
+    fig, axes = plt.subplots(1, len(DURATIONS), figsize=(14, 3))
     for v, ax in enumerate(axes):
         im = ax.imshow(imp[v], cmap="magma", vmin=0, vmax=imp.max(), aspect="auto")
         ax.set_title(f"{DURATIONS[v]} s")
         ax.axis("off")
-    fig.colorbar(im, ax=axes)
-    plt.savefig(RESULTS / "rf_importance.png")
+    fig.colorbar(im, ax=axes, label="impurity importance")
+    plt.savefig(RESULTS / "rf_importance.png", dpi=150, bbox_inches="tight")
     plt.close()
 
+    # cnn output of the first conv block for one test image ,,, feature maps
+    cnn = joblib.load(PROCESSED / "cnn_1.0.joblib").network.eval()
+    n = picks[0]
+    x = test_i.x[n:n + 1, 1:2]
+    with torch.no_grad():
+        maps = cnn.conv[0](x)[0]
+    fig, axes = plt.subplots(3, 6, figsize=(14, 6))
+    axes = axes.ravel()
+    axes[0].imshow(x[0, 0], cmap="gray", aspect="auto")
+    axes[0].set_title("input")
+    for k in range(maps.shape[0]):
+        axes[k + 1].imshow(maps[k], cmap="viridis", aspect="auto")
+        axes[k + 1].set_title(f"filter {k}", fontsize=8)
+    for ax in axes:
+        ax.axis("off")
+    plt.savefig(RESULTS / "cnn_feature_maps.png", dpi=150, bbox_inches="tight")
+    plt.close()
 
+    # error correlation between the 4 single-window CNN
+    rho = SoftVoting(members, views=[0, 1, 2, 3]).error_correlation(val_i)
+    fig, ax = plt.subplots(figsize=(5, 4))
+    im = ax.imshow(rho, cmap="viridis", vmin=0, vmax=1)
+    labels = []
+    for d in DURATIONS:
+        labels.append(f"{d} s")
+    ax.set_xticks(range(4), labels)
+    ax.set_yticks(range(4), labels)
+    for i in range(4):
+        for j in range(4):
+            ax.text(j, i, f"{rho[i, j]:.2f}", ha="center", va="center", color="white")
+    fig.colorbar(im, ax=ax, label="error correlation")
+    plt.savefig(RESULTS / "error_correlation.png", dpi=150, bbox_inches="tight")
+    plt.close()
 
 
 
