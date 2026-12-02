@@ -152,7 +152,7 @@ if RUN_GB:
         -but it fixed it, this will prob reduce the models performance, but will have to do.
         """
         est = HistGradientBoostingClassifier(**params, max_iter=200, early_stopping=True,
-                                            random_state=config.seed)
+                                            l2_regularization=1.0, random_state=config.seed)
         return SklearnClassifier(est, name=f"HistGB {params}")
 
     search_gb = HyperparameterSearch(build_gb, {"learning_rate": [0.05, 0.1], "max_depth": [None, 6]})

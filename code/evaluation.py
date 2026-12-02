@@ -79,16 +79,16 @@ class Metrics:
         C = self.confusion_matrix(normalize)
         # idk if we will use this
         if True:
-            C = self.confusion_matrix(normalize=False)
+            counts = self.confusion_matrix(normalize=False)
             for i in self.labels:
                 for j in self.labels:
-                    if C[i, j] == 0:
+                    if counts[i, j] == 0:
                         continue
                     if C[i, j] > 0.5:
                         color = "white"
                     else:
                         color = "black"
-                    ax.text(j, i, C[i, j], ha="center", va="center", fontsize=7, color=color)
+                    ax.text(j, i, counts[i, j], ha="center", va="center", fontsize=7, color=color)
         im = ax.imshow(C, cmap="Blues", vmin=0, vmax=1)
         ax.grid(False)
         ax.set_xticks(self.labels, self.class_names, rotation=90, fontsize=12)

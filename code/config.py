@@ -15,7 +15,7 @@ class Config:
     meta_path: str = "./data/raw/trainingset_v1d1_metadata.csv"
     seed: int = 2026
     views: tuple[str, ...] = ("1.0",)
-    pool: int = 1
+    pool: int = 4
     blank_rule: str = "any"
     batch_size: int = 64
     epochs: int = 50
