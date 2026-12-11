@@ -151,9 +151,11 @@ if RUN_GB:
         Did this fix the problem? YES absolutly, 1 iteration now takes 19s
         note: i dont know if ill have time to look for a description if its exaclty what it said was the problem
         -but it fixed it, this will prob reduce the models performance, but will have to do.
+        - new update: its only an issue in sklearn 1.9, so we downgrade
         """
         est = HistGradientBoostingClassifier(**params, max_iter=200, early_stopping=True,
-                                            l2_regularization=1.0, random_state=config.seed)
+                                            l2_regularization=1.0, random_state=config.seed,
+                                            class_weight="balanced")
         return SklearnClassifier(est, name=f"HistGB {params}")
 
     search_gb = HyperparameterSearch(build_gb, {"learning_rate": [0.05, 0.1], "max_depth": [None, 6]})
