@@ -147,16 +147,16 @@ class SoftVotingCNN(nn.Module):
             lis_branches.append(CNN(in_channels=1,n_classes=n_classes))
         self.branches = nn.ModuleList(lis_branches)
 
-        def forward(self,x):
-            logits = []
-            for v,cnn in enumerate(self.branches):
-                logits.append(cnn(x[:,v:v+1]))
-            return torch.stack(logits,dim=1)
+    def forward(self,x):
+        logits = []
+        for v,cnn in enumerate(self.branches):
+            logits.append(cnn(x[:,v:v+1]))
+        return torch.stack(logits,dim=1)
 
-        def predict_prob(self,x):
-            logits = self(x)
-            probabilities = torch.softmax(logits,dim=-1)
-            return probabilities.mean(dim=1)
+    def predict_prob(self,x):
+        logits = self(x)
+        probabilities = torch.softmax(logits,dim=-1)
+        return probabilities.mean(dim=1)
 
 
 
