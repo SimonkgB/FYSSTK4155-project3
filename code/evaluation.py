@@ -2,10 +2,14 @@ import numpy as np
 import pandas as pd
 import itertools
 from sklearn.metrics import confusion_matrix, f1_score, log_loss, precision_recall_fscore_support, roc_auc_score
+import os
+import joblib
+from pathlib import Path
 
 from config import set_seed
 from plot_style import legend_style
 from GravitySpyLoader import GlitchDataset
+
 
 
 class Metrics:
@@ -139,12 +143,22 @@ class HyperparameterSearch:
         self.best_params: dict | None = None
         self.best_model = None
 
-    def run(self, train: GlitchDataset, val: GlitchDataset) -> dict:
+    @staticmethod
+    def _norm(v) -> str:
+        """One string per hyperparameter value, the same before and after a csv round trip
+        (20 and 20.0 -> '20.0', None and NaN -> 'None', (128,) and '(128,)' -> '(128,)')."""
+        if v is None or (isinstance(v, float) and np.isnan(v)):
+            return "None"
+        try:
+            return repr(float(v))
+        except (TypeError, ValueError):
+            return str(v)
+
+    def run(self, train: GlitchDataset, val: GlitchDataset, csv_path=None, model_path=None) -> dict:
         """Fit every combination, record score and training time. then returns the best
         # AI used: GPT-OSS120B on UiO GPT
         # for what: when defining row, it proposed using the double asterisk operator for both
         #   params and summary to pass all arguments
-
         """
         y_val = val.y.numpy()
         if self.score == "log_loss":
@@ -158,9 +172,33 @@ class HyperparameterSearch:
             key.append(self.grid[k])
         combos = list(itertools.product(*key))
         self.results, best = [], -np.inf
+        self.best_params, self.best_model = None, None
+
+        def combo_key(row: dict) -> tuple:
+            # a column missing in an old csv never matches a new combination
+            return tuple(self._norm(row[k]) if k in row else "<missing>" for k in keys)
+
+        # earlier runs
+        if csv_path is not None and Path(csv_path).exists():
+            self.results = pd.read_csv(csv_path).to_dict("records")
+            for row in self.results:
+                if sign * row[self.score] > best:
+                    best = sign * row[self.score]
+                    # give back the grid's own values (a tuple, not the csv text '(128,)')
+                    self.best_params = {}
+                    for k in keys:
+                        self.best_params[k] = row.get(k)
+                        for v in self.grid[k]:
+                            if k in row and self._norm(v) == self._norm(row[k]):
+                                self.best_params[k] = v
+            print(f"{csv_path}: {len(self.results)} earlier runs, best {self.score} = {sign * best:.3}")
+        done = {combo_key(row) for row in self.results}
 
         for i, values in enumerate(combos, start=1):
             params = dict(zip(keys, values))
+            if combo_key(params) in done:
+                print(f"[{i}/{len(combos)}] {params} already in {csv_path}, skipped")
+                continue
             set_seed(self.seed)
             model = self.build(params)
             model.fit(train, val)
@@ -171,22 +209,38 @@ class HyperparameterSearch:
             if trainer is not None:
                 row["best_epoch"] = trainer.best_epoch
             self.results.append(row)
+            done.add(combo_key(params))
 
             print(f"[{i}/{len(combos)}] {params} {self.score} = {summary[self.score]:.3}")
 
             if sign * summary[self.score] > best:
                 best, self.best_params, self.best_model = sign * summary[self.score], params, model
+                if model_path is not None:
+                    joblib.dump(model, model_path)
+
+            if csv_path is not None:
+                # write to a temporary file first so a killed job never leaves half a csv
+                tmp = f"{csv_path}.tmp"
+                pd.DataFrame(self.results).to_csv(tmp, index=False)
+                os.replace(tmp, csv_path)
+
+        # the best run was done in an earlier job: use the model saved then
+        if self.best_model is None and model_path is not None and Path(model_path).exists():
+            self.best_model = joblib.load(model_path)
         return self.best_params
 
-    def plot_heatmap(self, row: str, col: str, ax=None):
+    def plot_heatmap(self, row: str, col: str, fixed: dict | None = None, ax=None):
         """Heat map of the validation score over two hyperparameters."""
         import matplotlib.pyplot as plt
         if ax is None:
             _, ax = plt.subplots(figsize=(5, 4))
         df = pd.DataFrame(self.results)
-        df[row] = df[row].fillna("None").astype(str)
-        df[col] = df[col].fillna("None").astype(str)
-        table = df.pivot_table(index=row, columns=col, values=self.score)
+        # compare as strings, since tuples and None come back from the csv as text
+        for k in [row, col, *(fixed or {})]:
+            df[k] = df[k].fillna("None").astype(str)
+        for k, v in (fixed or {}).items():
+            df = df[df[k] == str(v)]
+        table = df.pivot_table(index=row, columns=col, values=self.score, aggfunc="max")
         im = ax.imshow(table.values, cmap="viridis")
         ax.grid(False)
         ax.set_xticks(range(len(table.columns)), table.columns)

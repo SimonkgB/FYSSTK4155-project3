@@ -12,6 +12,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 import numpy as np
 import torch
+from threadpoolctl import threadpool_limits
 
 import time
 from pathlib import Path
@@ -19,7 +20,11 @@ from pathlib import Path
 from plot_style import plot_style
 plot_style()
 
-torch.set_num_threads(16)
+# threads per model, from the timing runs on owl31 (64 cores, bench/bench.log on the node):
+# the small torch nets gain nothing above 8, the CNNs little above 16, RF scales to all 64 cores,
+# HistGB (OpenMP, not controlled by torch) little above 8
+THREADS = {"lr": 8, "ffnn": 8, "rf": 64, "gb": 8, "cnn": 16}
+torch.set_num_threads(THREADS["cnn"])
 
 
 
@@ -44,11 +49,12 @@ RUN_LR = False
 RUN_FFNN = False
 RUN_TREES = False
 RUN_GB = False
+RUN_CNN_SEARCH = False
 RUN_CNN = False
 RUN_MULTIVIEW = False
 RUN_ENSEMBLES = False
-RUN_TEST = False
-RUN_PLOTS = False
+RUN_TEST = True
+RUN_PLOTS = True
 
 
 config = Config(views=DURATIONS, epochs=60)
@@ -65,12 +71,11 @@ w = class_weights(train_f.y.numpy())
 print(w)
 y_va = val_f.y.numpy()
 
-# CNn gets its own config (super slow)
-cnn_config = replace(config, lr=1e-3, weight_decay=1e-4)
 
 
 
 if RUN_LR:
+    torch.set_num_threads(THREADS["lr"])
     t_lr_0 = time.time()
     # lr hyperparameter search
     def build(params):
@@ -79,7 +84,7 @@ if RUN_LR:
                                Trainer(cfg, class_weights=w), name=f"LR {params}")
 
     search = HyperparameterSearch(build, {"lr": [1e-6, 1e-5, 1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-6, 1e-5, 1e-4, 1e-3]})
-    search.run(train_f, val_f)
+    search.run(train_f, val_f, PROCESSED / f"search_lr{P}.csv", PROCESSED / f"lr{P}.joblib")
     print("search best:", search.best_params)
     for row in search.results:
         print(row["lr"], row["weight_decay"], row["macro_f1"])
@@ -87,33 +92,34 @@ if RUN_LR:
     lr = search.best_model
     print("LR", Metrics(y_va, lr.predict_proba(val_f)).summary())
 
-    pd.DataFrame(search.results).to_csv(PROCESSED / f"search_lr{P}.csv", index=False)
-    joblib.dump(lr, PROCESSED / f"lr{P}.joblib")
     pd.DataFrame(lr.trainer.history).to_csv(PROCESSED / f"history_lr{P}.csv", index=False)
     print(f"LR took: {time.time()-t_lr_0:.0f} s")
 
 
 if RUN_FFNN:
     # FFNN hyperparam  search
+    torch.set_num_threads(THREADS["ffnn"])
     t_ffnn_0 = time.time()
     def build_ffnn(params):
-        cfg = replace(config, lr=params["lr"])
-        net = FFNN(train_f.x.shape[1], hidden=params["hidden"], activation="relu", n_classes=N_CLASSES)
+        cfg = replace(config, lr=params["lr"], weight_decay=params["weight_decay"])
+        net = FFNN(train_f.x.shape[1], hidden=params["hidden"],
+                activation=params["activation"], n_classes=N_CLASSES)
         return TorchClassifier(net, Trainer(cfg, class_weights=w), name=f"FFNN {params}")
 
-    search_ffnn = HyperparameterSearch(build_ffnn, {"hidden": [(128,), (256, 128)], "lr": [1e-4, 1e-3]})
-    search_ffnn.run(train_f, val_f)
+    search_ffnn = HyperparameterSearch(build_ffnn, {
+    "hidden": [(128,), (256,), (256, 128), (512, 256, 128)],
+    "activation": ["relu", "gelu", "tanh", "sigmoid"],
+    "lr": [1e-4, 1e-3],
+    "weight_decay": [0.0, 1e-4]})
+
+    search_ffnn.run(train_f, val_f, PROCESSED / f"search_ffnn{P}.csv", PROCESSED / f"ffnn{P}.joblib")
     print("FFNN search best:", search_ffnn.best_params)
 
     ffnn = search_ffnn.best_model
     print("FFNN", Metrics(y_va, ffnn.predict_proba(val_f)).summary())
 
-    pd.DataFrame(search_ffnn.results).to_csv(PROCESSED / f"search_ffnn{P}.csv", index=False)
-    joblib.dump(ffnn, PROCESSED / f"ffnn{P}.joblib")
     pd.DataFrame(ffnn.trainer.history).to_csv(PROCESSED / f"history_ffnn{P}.csv", index=False)
     print(f"FFNN took: {time.time()-t_ffnn_0:.0f} s")
-
-torch.set_num_threads(64)
 
 if RUN_TREES:
     # sklearn models through SklearnClassifier
@@ -124,22 +130,24 @@ if RUN_TREES:
     # rf hyperparam search
     t_skc_0 = time.time()
     def build_rf(params):
-        est = RandomForestClassifier(**params, class_weight="balanced", n_jobs=-1, random_state=config.seed)
+        est = RandomForestClassifier(**params, class_weight="balanced", n_jobs=THREADS["rf"], random_state=config.seed)
         return SklearnClassifier(est, name=f"RF {params}")
 
-    search_rf = HyperparameterSearch(build_rf, {"n_estimators": [200, 500], "max_depth": [None, 20]})
-    search_rf.run(train_f, val_f)
+    search_rf = HyperparameterSearch(build_rf, {"n_estimators": [200, 500],
+            "max_depth": [None, 20], "max_features": ["sqrt", 0.1],
+            "min_samples_leaf": [1, 5]})
+    search_rf.run(train_f, val_f, PROCESSED / f"search_rf{P}.csv", PROCESSED / f"rf{P}.joblib")
     print("RF search best:", search_rf.best_params)
 
     rf = search_rf.best_model
     print("RF", Metrics(y_va, rf.predict_proba(val_f)).summary(), "n_params", rf.n_params())
 
-    pd.DataFrame(search_rf.results).to_csv(PROCESSED / f"search_rf{P}.csv", index=False)
-    joblib.dump(rf, PROCESSED / f"rf{P}.joblib")
     print(f"RF took: {time.time()-t_skc_0:.0f} s")
 
 if RUN_GB:
     # gb hyperparam search
+    # HistGB uses OpenMP threads, torch.set_num_threads does not reach them
+    gb_limit = threadpool_limits(limits=THREADS["gb"], user_api="openmp")
     t_gb_0 = time.time()
     def build_gb(params):
         """
@@ -151,7 +159,7 @@ if RUN_GB:
         Did this fix the problem? YES absolutly, 1 iteration now takes 19s
         note: i dont know if ill have time to look for a description if its exaclty what it said was the problem
         -but it fixed it, this will prob reduce the models performance, but will have to do.
-        - new update: its only an issue in sklearn 1.9, so we downgrade
+        - new update: its only an issue in sklearn 1.9, so we downgraded to 1.8.0
         """
         est = HistGradientBoostingClassifier(**params, max_iter=200, early_stopping=True,
                                             l2_regularization=1.0, random_state=config.seed,
@@ -159,23 +167,56 @@ if RUN_GB:
         return SklearnClassifier(est, name=f"HistGB {params}")
 
     search_gb = HyperparameterSearch(build_gb, {"learning_rate": [0.05, 0.1], "max_depth": [None, 6]})
-    search_gb.run(train_f, val_f)
+    search_gb.run(train_f, val_f, PROCESSED / f"search_gb{P}.csv", PROCESSED / f"gb{P}.joblib")
     print("HistGB search best:", search_gb.best_params)
 
     gb = search_gb.best_model
     print("HistGB", Metrics(y_va, gb.predict_proba(val_f)).summary(), "n_params", gb.n_params())
 
-    pd.DataFrame(search_gb.results).to_csv(PROCESSED / f"search_gb{P}.csv", index=False)
-    joblib.dump(gb, PROCESSED / f"gb{P}.joblib")
     print(f"GB took: {time.time()-t_gb_0:.0f} s")
+    gb_limit.restore_original_limits()
 
 
+if RUN_CNN_SEARCH:
+    torch.set_num_threads(THREADS["cnn"])
+    t_cs_0 = time.time()
+    def build_cnn(params):
+        cfg = replace(config, lr=params["lr"], weight_decay=params["weight_decay"])
+        net = CNN(in_channels=1, channels=params["channels"], dropout=params["dropout"])
+        return TorchClassifier(net, Trainer(cfg, class_weights=w), name=f"CNN {params}")
+
+    search_cnn = HyperparameterSearch(build_cnn, {
+        "lr": [1e-4, 1e-3], "weight_decay": [0.0, 1e-4],
+        "channels": [(16, 32, 64), (32, 64, 128)], "dropout": [0.0, 0.3]})
+    search_cnn.run(member_data(train_i, 1), member_data(val_i, 1),
+                   PROCESSED / "search_cnn.csv", PROCESSED / "cnn_search_best.joblib")
+    print("CNN search best:", search_cnn.best_params)
+
+    print(f"CNN search took: {time.time()-t_cs_0:.0f} s")
+
+
+# the final CNNs (all four windows and the multi-view CNN) use the best settings of the CNN search,
+# read from its csv so this also works when the search ran in an earlier job
+if RUN_CNN or RUN_MULTIVIEW:
+    import ast
+    search_csv = PROCESSED / "search_cnn.csv"
+    if not search_csv.exists():
+        raise FileNotFoundError(f"{search_csv} missing: run RUN_CNN_SEARCH first")
+    rows = pd.read_csv(search_csv)
+    best = rows.loc[rows["macro_f1"].idxmax()]
+    cnn_params = {"lr": float(best["lr"]), "weight_decay": float(best["weight_decay"]),
+                  "channels": ast.literal_eval(best["channels"]), "dropout": float(best["dropout"])}
+    print(f"final CNNs use {cnn_params} (val macro_f1 {best['macro_f1']:.3} in the search)")
+    cnn_config = replace(config, lr=cnn_params["lr"], weight_decay=cnn_params["weight_decay"])
 
 if RUN_CNN:
+    torch.set_num_threads(THREADS["cnn"])
     t_cnn1_0 = time.time()
     # one single-view CNN per window
     for v in range(4):
-        cnn = TorchClassifier(CNN(in_channels=1), Trainer(cnn_config, class_weights=w), name=f"CNN {DURATIONS[v]}")
+        set_seed(config.seed)
+        net = CNN(in_channels=1, channels=cnn_params["channels"], dropout=cnn_params["dropout"])
+        cnn = TorchClassifier(net, Trainer(cnn_config, class_weights=w), name=f"CNN {DURATIONS[v]}")
         cnn.fit(member_data(train_i, v), member_data(val_i, v))
         print(cnn.name, Metrics(y_va, cnn.predict_proba(member_data(val_i, v))).summary())
         joblib.dump(cnn, PROCESSED / f"cnn_{DURATIONS[v]}.joblib")
@@ -184,9 +225,12 @@ if RUN_CNN:
 
 
 if RUN_MULTIVIEW:
+    torch.set_num_threads(THREADS["cnn"])
     t_mv_0 = time.time()
     # multiviewCNN
-    mv = TorchClassifier(MultiViewCNN(n_views=4), Trainer(cnn_config, class_weights=w), name="MultiViewCNN")
+    set_seed(config.seed)
+    net = MultiViewCNN(n_views=4, channels=cnn_params["channels"], dropout=cnn_params["dropout"])
+    mv = TorchClassifier(net, Trainer(cnn_config, class_weights=w), name="MultiViewCNN")
     mv.fit(train_i, val_i)
     print("MultiViewCNN", Metrics(y_va, mv.predict_proba(val_i)).summary())
     joblib.dump(mv, PROCESSED / "multiview.joblib")
@@ -196,6 +240,7 @@ if RUN_MULTIVIEW:
 
 
 if RUN_ENSEMBLES:
+    torch.set_num_threads(THREADS["cnn"])
     # the 4 single-view CNNs saved by RUN_CNN
     members = []
     for d in DURATIONS:
@@ -212,6 +257,7 @@ if RUN_ENSEMBLES:
 
 
 if RUN_TEST:
+    torch.set_num_threads(THREADS["cnn"])
     import matplotlib.pyplot as plt
     y_te = test_f.y.numpy()
     rows = []
@@ -350,14 +396,21 @@ if RUN_PLOTS:
     import matplotlib.pyplot as plt
 
     # heat maps
-    heatmaps = [("lr", "lr", "weight_decay"), ("ffnn", "hidden", "lr"),
-                ("rf", "n_estimators", "max_depth"), ("gb", "learning_rate", "max_depth")]
-    for name, row, col in heatmaps:
+    heatmaps = [(f"lr{P}", "lr", "weight_decay", {}),
+                (f"ffnn{P}", "activation", "hidden", {"lr": 1e-4, "weight_decay": 0.0}),
+                (f"ffnn{P}", "activation", "hidden", {"lr": 1e-3, "weight_decay": 0.0}),
+                (f"rf{P}", "max_features", "min_samples_leaf", {}),
+                (f"gb{P}", "learning_rate", "max_depth", {}),
+                ("cnn", "lr", "weight_decay", {})]
+    for name, row, col, fixed in heatmaps:
         search = HyperparameterSearch(None, {})
-        search.results = pd.read_csv(PROCESSED / f"search_{name}{P}.csv").to_dict("records")
-        ax = search.plot_heatmap(row, col)
-        ax.set_title(name)
-        plt.savefig(RESULTS / f"heatmap_{name}{P}.png", dpi=150, bbox_inches="tight")
+        search.results = pd.read_csv(PROCESSED / f"search_{name}.csv").to_dict("records")
+        ax = search.plot_heatmap(row, col, fixed=fixed)
+        tag = ""
+        for k, v in fixed.items():
+            tag += f"_{k}{v}"
+        ax.set_title(f"{name} {fixed}" if fixed else name)
+        plt.savefig(RESULTS / f"heatmap_{name}{tag}.png", dpi=150, bbox_inches="tight")
         plt.close()
 
     # learning curves
