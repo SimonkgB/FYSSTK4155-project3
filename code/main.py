@@ -359,7 +359,9 @@ if RUN_TEST:
     x = test_i.x[n:n + 1, 1:2]
     with torch.no_grad():
         maps = cnn.conv[0](x)[0]
-    fig, axes = plt.subplots(3, 6, figsize=(14, 6))
+    n_cols = 9
+    n_rows = int(np.ceil((maps.shape[0] + 1) / n_cols))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(2.3 * n_cols, 2 * n_rows))
     axes = axes.ravel()
     axes[0].imshow(x[0, 0], cmap="gray", aspect="auto")
     axes[0].set_title("input")
