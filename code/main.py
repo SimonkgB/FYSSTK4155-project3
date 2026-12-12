@@ -10,6 +10,7 @@ import joblib
 from dataclasses import replace
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.metrics import f1_score
 import numpy as np
 import torch
 from threadpoolctl import threadpool_limits
@@ -17,7 +18,7 @@ from threadpoolctl import threadpool_limits
 import time
 from pathlib import Path
 
-from plot_style import plot_style
+from plot_style import plot_style, legend_style, markers
 plot_style()
 
 # threads per model, from the timing runs on owl31 (64 cores, bench/bench.log on the node):
@@ -52,8 +53,10 @@ RUN_GB = False
 RUN_CNN_SEARCH = False
 RUN_CNN = False
 RUN_MULTIVIEW = False
+RUN_CNN_LONG = False
 RUN_ENSEMBLES = False
 RUN_TEST = True
+RUN_REMOVED = False
 RUN_PLOTS = True
 
 
@@ -83,7 +86,9 @@ if RUN_LR:
         return TorchClassifier(LogisticRegressionNet(train_f.x.shape[1]),
                                Trainer(cfg, class_weights=w), name=f"LR {params}")
 
-    search = HyperparameterSearch(build, {"lr": [1e-6, 1e-5, 1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-6, 1e-5, 1e-4, 1e-3]})
+    # weight decay up to 1e-3 changed nothing (Adam rescales the small L2 term away), so the grid goes up to 1
+    search = HyperparameterSearch(build, {"lr": [1e-6, 1e-5, 1e-4, 1e-3, 1e-2],
+                                          "weight_decay": [0.0, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0]})
     search.run(train_f, val_f, PROCESSED / f"search_lr{P}.csv", PROCESSED / f"lr{P}.joblib")
     print("search best:", search.best_params)
     for row in search.results:
@@ -197,7 +202,7 @@ if RUN_CNN_SEARCH:
 
 # the final CNNs (all four windows and the multi-view CNN) use the best settings of the CNN search,
 # read from its csv so this also works when the search ran in an earlier job
-if RUN_CNN or RUN_MULTIVIEW:
+if RUN_CNN or RUN_MULTIVIEW or RUN_CNN_LONG:
     import ast
     search_csv = PROCESSED / "search_cnn.csv"
     if not search_csv.exists():
@@ -222,6 +227,21 @@ if RUN_CNN:
         joblib.dump(cnn, PROCESSED / f"cnn_{DURATIONS[v]}.joblib")
         pd.DataFrame(cnn.trainer.history).to_csv(PROCESSED / f"history_cnn_{DURATIONS[v]}.csv", index=False)
     print(f"cnn single took: {time.time()-t_cnn1_0:.0f} s")
+
+
+if RUN_CNN_LONG:
+    # The CNNs training ot capped at the defined epochs, we tested for 120
+    # results were approximatly the same for 60 epochs
+    torch.set_num_threads(THREADS["cnn"])
+    t_long_0 = time.time()
+    set_seed(config.seed)
+    net = CNN(in_channels=1, channels=cnn_params["channels"], dropout=cnn_params["dropout"])
+    cnn = TorchClassifier(net, Trainer(replace(cnn_config, epochs=120), class_weights=w), name="CNN 1.0 long")
+    cnn.fit(member_data(train_i, 1), member_data(val_i, 1))
+    print(cnn.name, Metrics(y_va, cnn.predict_proba(member_data(val_i, 1))).summary())
+    joblib.dump(cnn, PROCESSED / "cnn_1.0_long.joblib")
+    pd.DataFrame(cnn.trainer.history).to_csv(PROCESSED / "history_cnn_1.0_long.csv", index=False)
+    print(f"cnn long took: {time.time()-t_long_0:.0f} s")
 
 
 if RUN_MULTIVIEW:
@@ -251,7 +271,8 @@ if RUN_ENSEMBLES:
     print(vote.error_correlation(val_i).round(3))
 
     stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
-    print("stacking", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
+    print("stacking (in-sample on val)", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
+    print("stacking (5-fold CV on val)", Metrics(y_va, stack.cv_predict_proba(val_i)).summary())
     joblib.dump(stack, PROCESSED / "stacking.joblib")
 
 
@@ -276,6 +297,8 @@ if RUN_TEST:
     test_models.append(("MultiViewCNN", joblib.load(PROCESSED / "multiview.joblib"), test_i))
     test_models.append(("softvoting", SoftVoting(members, views=[0, 1, 2, 3]), test_i))
     test_models.append(("stacking", joblib.load(PROCESSED / "stacking.joblib"), test_i))
+    if (PROCESSED / "cnn_1.0_long.joblib").exists():
+        test_models.append(("CNN 1.0 s long", joblib.load(PROCESSED / "cnn_1.0_long.joblib"), member_data(test_i, 1)))
 
     for name, model, test_data in test_models:
         m = Metrics(y_te, model.predict_proba(test_data), data.classes)
@@ -289,7 +312,17 @@ if RUN_TEST:
         plt.savefig(RESULTS / f"confusion_{file_name}.png", dpi=150, bbox_inches="tight")
         plt.close()
 
+    # seconds per fit on the node took lines in data/run.log divided by the number of fits in that search
+    # (LR 358 s / 25, FFNN 1568 s / 64, RF 293 s / 16, HistGB 812 s / 4, the four CNNs 9450 s / 4, multi-view 7275 s),
+    # threads: LR, FFNN, HistGB 8, RF 64, CNNs 16. The ensembles cost the four CNNs, the meta-model takes seconds
+    train_time = {"LR": 358 / 25, "FFNN": 1568 / 64, "RF": 293 / 16, "HistGB": 812 / 4,
+                  "MultiViewCNN": 7275, "softvoting": 9450, "stacking": 9450,
+                  "CNN 1.0 s long": 4928} # on stjerene24 ikke owl31
+    for d in DURATIONS:
+        train_time[f"CNN {d} s"] = 9450 / 4
+
     table = pd.DataFrame(rows)
+    table["train_time_s"] = table["model"].map(train_time)
     table.to_csv(PROCESSED / "test_results.csv", index=False)
     print(table.round(3).to_string(index=False))
 
@@ -310,19 +343,137 @@ if RUN_TEST:
     plt.savefig(RESULTS / "roc_models.png", dpi=150, bbox_inches="tight")
     plt.close()
 
-    # per-class F1 models and classes
-    namees = {}
+
+    support = metrics["LR"].per_class_report()["support"].sort_values()
+
+    # since its repeated so much we define it as a func
+    def class_heatmap(values, label, file, vmin):
+        values = values.loc[support.index]
+        values.to_csv(PROCESSED / f"{file}.csv")
+        fig, ax = plt.subplots(figsize=(10, 10))
+        im = ax.imshow(values.values, cmap="viridis", vmin=vmin, vmax=1)
+        ax.grid(False)
+        ax.set_xticks(range(len(values.columns)), values.columns, rotation=90)
+        names = []
+        for c in values.index:
+            names.append(f"{c} ({support[c]})")
+        ax.set_yticks(range(len(values.index)), names)
+        for i in range(values.shape[0]):
+            for j in range(values.shape[1]):
+                v = values.values[i, j]
+                if (v - vmin) / (1 - vmin) > 0.6:
+                    color = "black"
+                else:
+                    color = "white"
+                ax.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=7, color=color)
+        fig.colorbar(im, ax=ax, label=label)
+        plt.savefig(RESULTS / f"{file}.png", dpi=150, bbox_inches="tight")
+        plt.close()
+
+    f1 = {}
+    auc = {}
     for name, m in metrics.items():
-        namees[name] = m.per_class_report()["f1"]
-    f1 = pd.DataFrame(namees)
-    f1.to_csv(PROCESSED / "per_class_f1.csv")
-    fig, ax = plt.subplots(figsize=(10, 10))
-    im = ax.imshow(f1.values, cmap="viridis", vmin=0, vmax=1)
-    ax.grid(False)
-    ax.set_xticks(range(len(f1.columns)), f1.columns, rotation=90)
-    ax.set_yticks(range(len(f1.index)), f1.index)
-    fig.colorbar(im, ax=ax, label="F1 (test)")
-    plt.savefig(RESULTS / "per_class_f1.png", dpi=150, bbox_inches="tight")
+        f1[name] = m.per_class_report()["f1"]
+        auc[name] = pd.Series(m.roc_auc()).drop("macro")
+    class_heatmap(pd.DataFrame(f1), "F1 (test)", "per_class_f1", vmin=0)
+    auc = pd.DataFrame(auc)
+    class_heatmap(auc, "one-vs-rest AUC (test)", "per_class_auc", vmin=auc.values.min())
+
+
+    ref = "LR"
+    rng_boot = np.random.default_rng(config.seed)
+
+    def balanced_acc(y, pred):
+        """mean recall over the classes present in y (same as Metrics.balanced_accuracy)"""
+        recalls = []
+        for k in np.unique(y):
+            recalls.append(np.mean(pred[y == k] == k))
+        return np.mean(recalls)
+
+    boot = {"macro_f1": {}, "balanced_accuracy": {}}
+    for score in boot:
+        for name in metrics:
+            boot[score][name] = []
+    for b in range(1000):
+        idx = rng_boot.integers(0, len(y_te), len(y_te))
+        y_b = y_te[idx]
+        present = np.unique(y_b)   # a rare class can drop out of a resample, only score the classes present
+        for name, m in metrics.items():
+            p_b = m.y_pred[idx]
+            boot["macro_f1"][name].append(f1_score(y_b, p_b, labels=present, average="macro", zero_division=0))
+            boot["balanced_accuracy"][name].append(balanced_acc(y_b, p_b))
+
+    t = table.set_index("model")
+    fig, axes = plt.subplots(2, 2, figsize=(12, 10), sharey=True)
+    y = np.arange(len(t))[::-1]   # first model on top
+    for row, score in enumerate(boot):
+        b = pd.DataFrame(boot[score])
+        diff = b.sub(b[ref], axis=0)
+        ci = pd.DataFrame({score: t[score], "lo": b.quantile(0.025), "hi": b.quantile(0.975),
+                           "diff": t[score] - t.loc[ref, score],
+                           "diff_lo": diff.quantile(0.025), "diff_hi": diff.quantile(0.975)})
+        ci.to_csv(PROCESSED / f"bootstrap_{score}.csv")
+        print(ci.round(3).to_string())
+
+        axes[row, 0].errorbar(ci[score], y, xerr=[ci[score] - ci["lo"], ci["hi"] - ci[score]], fmt="o", capsize=3)
+        axes[row, 0].set_xlabel(f"{score} (test)")
+        axes[row, 1].errorbar(ci["diff"], y, xerr=[ci["diff"] - ci["diff_lo"], ci["diff_hi"] - ci["diff"]], fmt="o", capsize=3)
+        axes[row, 1].axvline(0, color="k", ls=":", lw=1)
+        axes[row, 1].set_xlabel(f"{score} minus {ref} (paired)")
+        axes[row, 1].locator_params(axis="x", nbins=5)
+        axes[row, 0].set_yticks(y, t.index)
+    plt.savefig(RESULTS / "bootstrap_ci.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+
+    from scipy.stats import binomtest
+    mc_rows = []
+    for other in [ref, "stacking"]:
+        right_other = metrics[other].y_pred == y_te
+        for name, m in metrics.items():
+            if name == other:
+                continue
+            right = m.y_pred == y_te
+            only_model = int((right & ~right_other).sum())
+            only_other = int((~right & right_other).sum())
+            p = binomtest(only_model, only_model + only_other).pvalue
+            mc_rows.append({"model": name, "against": other, "only_model_right": only_model,
+                            "only_other_right": only_other, "p_value": p})
+    mcnemar = pd.DataFrame(mc_rows)
+    mcnemar.to_csv(PROCESSED / "mcnemar.csv", index=False)
+    print(mcnemar.round(4).to_string(index=False))
+
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5), sharey=True)
+    for ax, col, xlabel in zip(axes, ["train_time_s", "n_params"], ["training time per fit [s]", "number of parameters"]):
+        ax.scatter(t[col], t["macro_f1"])
+        for name in t.index:
+            ax.annotate(name, (t.loc[name, col], t.loc[name, "macro_f1"]), textcoords="offset points", xytext=(5, 5), fontsize=9)
+        ax.set_xscale("log")
+        ax.set_xlabel(xlabel)
+    axes[0].set_ylabel("macro-F1 (test)")
+    plt.savefig(RESULTS / "cost_vs_macro_f1.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    bins = np.linspace(0, 1, 11)
+    fig, ax = plt.subplots(figsize=(6, 6))
+    ax.plot([0, 1], [0, 1], "k:", lw=1)
+    for name in ["LR", "FFNN", "RF", "HistGB", "MultiViewCNN", "stacking"]:
+        m = metrics[name]
+        conf = m.proba.max(axis=1)
+        correct = m.y_pred == m.y_true
+        which = np.digitize(conf, bins[1:-1])
+        x, frac = [], []
+        for b in range(len(bins) - 1):
+            if (which == b).sum() >= 10:   # skip bins with too few samples to say anything
+                x.append(conf[which == b].mean())
+                frac.append(correct[which == b].mean())
+        ax.plot(x, frac, "o-", label=name)
+    ax.set_xlabel("confidence (largest predicted probability)")
+    ax.set_ylabel("fraction correct")
+    ax.set_title("reliability (test)")
+    ax.legend(**legend_style)
+    plt.savefig(RESULTS / "reliability.png", dpi=150, bbox_inches="tight")
     plt.close()
 
 
@@ -392,18 +543,53 @@ if RUN_TEST:
 
 
 
-
-
 if RUN_PLOTS:
     import matplotlib.pyplot as plt
 
-    # heat maps
-    heatmaps = [(f"lr{P}", "lr", "weight_decay", {}),
-                (f"ffnn{P}", "activation", "hidden", {"lr": 1e-4, "weight_decay": 0.0}),
+    # class balance after the blank samples are removed, per split
+    counts = {}
+    for s in ("train", "validation", "test"):
+        counts[s] = np.bincount(data.split(s)[1], minlength=N_CLASSES)
+    counts = pd.DataFrame(counts, index=data.classes).sort_values("train")
+    ax = counts.plot.barh(figsize=(8, 10), logx=True)
+    ax.set_xlabel("number of samples")
+    ax.legend(**legend_style)
+    plt.savefig(RESULTS / "class_balance.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # one training example per class, 1 s window, before standardisation
+    images, labels = data.split("train")
+    fig, axes = plt.subplots(4, 6, figsize=(14, 9))
+    axes = axes.ravel()
+    for k, cls in enumerate(data.classes):
+        n = np.where(labels == k)[0][0]
+        axes[k].imshow(images[n, 1], cmap="gray", aspect="auto")
+        axes[k].set_title(cls, fontsize=9)
+    for ax in axes:
+        ax.axis("off")
+    plt.savefig(RESULTS / "examples_per_class.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # LR search as curves instead of a heat map, one line per weight decay
+    # (for lr <= 1e-3 they lie on top of each other, weight decay this small does nothing)
+    lr_search = pd.read_csv(PROCESSED / f"search_lr{P}.csv")
+    fig, ax = plt.subplots(figsize=(6, 4))
+    for i, (wd, group) in enumerate(lr_search.groupby("weight_decay")):
+        ax.plot(group["lr"], group["macro_f1"], marker=markers[i % len(markers)], label=f"$\\lambda$ = {wd:g}")
+    ax.set_xscale("log")
+    ax.set_xlabel("learning rate")
+    ax.set_ylabel("validation macro-F1")
+    ax.legend(**legend_style)
+    plt.savefig(RESULTS / f"search_lr{P}.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # heat maps, the values not shown on the axes are maximised over
+    heatmaps = [(f"ffnn{P}", "activation", "hidden", {"lr": 1e-4, "weight_decay": 0.0}),
                 (f"ffnn{P}", "activation", "hidden", {"lr": 1e-3, "weight_decay": 0.0}),
                 (f"rf{P}", "max_features", "min_samples_leaf", {}),
                 (f"gb{P}", "learning_rate", "max_depth", {}),
-                ("cnn", "lr", "weight_decay", {})]
+                ("cnn", "lr", "weight_decay", {}),
+                ("cnn", "channels", "dropout", {"lr": 1e-3, "weight_decay": 1e-4})]
     for name, row, col, fixed in heatmaps:
         search = HyperparameterSearch(None, {})
         search.results = pd.read_csv(PROCESSED / f"search_{name}.csv").to_dict("records")
@@ -417,8 +603,8 @@ if RUN_PLOTS:
 
     # learning curves
     ax = None
-    for name in [f"lr{P}", f"ffnn{P}", "multiview"]:
-        ax = joblib.load(PROCESSED / f"{name}.joblib").trainer.plot_history(ax=ax, label=name)
+    for name, label in [(f"lr{P}", "LR"), (f"ffnn{P}", "FFNN"), ("multiview", "MultiViewCNN")]:
+        ax = joblib.load(PROCESSED / f"{name}.joblib").trainer.plot_history(ax=ax, label=label)
     plt.savefig(RESULTS / "history_lr_ffnn_multiview.png", dpi=150, bbox_inches="tight")
     plt.close()
 
@@ -427,6 +613,13 @@ if RUN_PLOTS:
         ax = joblib.load(PROCESSED / f"cnn_{d}.joblib").trainer.plot_history(ax=ax, label=f"CNN {d} s")
     plt.savefig(RESULTS / "history_cnn.png", dpi=150, bbox_inches="tight")
     plt.close()
+
+    if (PROCESSED / "cnn_1.0_long.joblib").exists():
+        ax = joblib.load(PROCESSED / "cnn_1.0_long.joblib").trainer.plot_history(label="CNN 1.0 s")
+        ax.axvline(60, color="k", ls=":", lw=1)
+        ax.set_title("CNN 1.0 s")
+        plt.savefig(RESULTS / "history_cnn_long.png", dpi=150, bbox_inches="tight")
+        plt.close()
 
 
 
@@ -443,7 +636,95 @@ if RUN_PLOTS:
 
 
 """
+
+
+
+
 # final testings:
+
+❯ python3 code/main.py
+[ 229   59   41 1267   41  220  195  496  360  435  315   97   55   13
+  314  184  306  237   73  284   29  207]
+tensor([ 1.0832,  4.2042,  6.0499,  0.1958,  6.0499,  1.1275,  1.2720,  0.5001,
+         0.6890,  0.5702,  0.7874,  2.5572,  4.5099, 19.0804,  0.7900,  1.3481,
+         0.8106,  1.0466,  3.3979,  0.8734,  8.5533,  1.1983])
+       model  accuracy  accuracy_se  balanced_accuracy  macro_f1  roc_auc_macro  log_loss  n_params  train_time_s
+          LR     0.913        0.008              0.832     0.824          0.978     0.366    129382        14.320
+        FFNN     0.930        0.008              0.868     0.872          0.995     0.236   1541270        24.500
+          RF     0.920        0.008              0.870     0.854          0.996     0.521     87702        18.312
+      HistGB     0.929        0.008              0.841     0.857          0.994     0.255     55498       203.000
+   CNN 0.5 s     0.882        0.009              0.898     0.831          0.990     0.478     95734      2362.500
+   CNN 1.0 s     0.920        0.008              0.923     0.870          0.995     0.329     95734      2362.500
+   CNN 2.0 s     0.916        0.008              0.904     0.842          0.994     0.334     95734      2362.500
+   CNN 4.0 s     0.905        0.009              0.902     0.861          0.993     0.391     95734      2362.500
+MultiViewCNN     0.928        0.008              0.936     0.874          0.998     0.267    382870      7275.000
+  softvoting     0.931        0.007              0.930     0.881          0.995     0.338    382936      9450.000
+    stacking     0.945        0.007              0.939     0.916          0.998     0.231    384894      9450.000
+
+              macro_f1     lo     hi   diff  diff_lo  diff_hi
+LR               0.824  0.777  0.860  0.000    0.000    0.000
+FFNN             0.872  0.819  0.905  0.048    0.018    0.075
+RF               0.854  0.816  0.885  0.030   -0.021    0.080
+HistGB           0.857  0.801  0.891  0.032   -0.007    0.066
+CNN 0.5 s        0.831  0.800  0.866  0.006   -0.035    0.056
+CNN 1.0 s        0.870  0.842  0.906  0.046    0.005    0.091
+CNN 2.0 s        0.842  0.807  0.880  0.018   -0.030    0.068
+CNN 4.0 s        0.861  0.827  0.887  0.037   -0.006    0.086
+MultiViewCNN     0.874  0.848  0.910  0.050    0.010    0.098
+softvoting       0.881  0.854  0.915  0.057    0.016    0.107
+stacking         0.916  0.885  0.944  0.092    0.049    0.142
+
+              balanced_accuracy     lo     hi   diff  diff_lo  diff_hi
+LR                        0.832  0.792  0.873  0.000    0.000    0.000
+FFNN                      0.868  0.826  0.910  0.036    0.011    0.064
+RF                        0.870  0.843  0.897  0.038   -0.010    0.082
+HistGB                    0.841  0.800  0.886  0.009   -0.019    0.039
+CNN 0.5 s                 0.898  0.875  0.917  0.066    0.017    0.110
+CNN 1.0 s                 0.923  0.898  0.944  0.091    0.044    0.134
+CNN 2.0 s                 0.904  0.877  0.928  0.072    0.022    0.119
+CNN 4.0 s                 0.902  0.874  0.923  0.069    0.023    0.113
+MultiViewCNN              0.936  0.917  0.953  0.104    0.060    0.146
+softvoting                0.930  0.909  0.949  0.098    0.050    0.142
+stacking                  0.939  0.914  0.958  0.106    0.062    0.150
+       model  against  only_model_right  only_other_right  p_value
+        FFNN       LR                32                12   0.0037
+          RF       LR                44                35   0.3682
+      HistGB       LR                51                32   0.0475
+   CNN 0.5 s       LR                54                89   0.0043
+   CNN 1.0 s       LR                58                49   0.4394
+   CNN 2.0 s       LR                58                54   0.7770
+   CNN 4.0 s       LR                58                67   0.4744
+MultiViewCNN       LR                64                46   0.1046
+  softvoting       LR                61                40   0.0460
+    stacking       LR                70                33   0.0003
+          LR stacking                33                70   0.0003
+        FFNN stacking                38                55   0.0966
+          RF stacking                37                65   0.0072
+      HistGB stacking                40                58   0.0854
+   CNN 0.5 s stacking                14                86   0.0000
+   CNN 1.0 s stacking                14                42   0.0002
+   CNN 2.0 s stacking                16                49   0.0001
+   CNN 4.0 s stacking                16                62   0.0000
+
+
+
+# test how including the removed samples change the results
+        Accuracy and macro-F1
+model	       trained filtered/   trained filtered/      trained with fucked/    trained with fucked/
+                tested filtered  tested with fucked      tested with fucked	        tested filtered
+                   (current)        (canonical test)
+stacking	    0.945 / 0.916	    0.927 / 0.893	        0.931 / 0.891	    0.946 / 0.916
+MultiViewCNN	0.928 / 0.874	    0.913 / 0.864	        0.931 / 0.888	    0.934 / 0.900
+FFNN	        0.930 / 0.872	    0.913 / 0.844	        0.931 / 0.866	    0.933 / 0.878
+CNN 1.0 s	    0.920 / 0.870	    0.905 / 0.860	        0.899 / 0.814	    0.901 / 0.814
+LR	            0.913 / 0.824	    0.897 / 0.803	        0.906 / 0.813	    0.908 / 0.822
+
+
+
+
+
+
+
 ❯ python3 code/main.py
        model  accuracy  accuracy_se  balanced_accuracy  macro_f1  roc_auc_macro  log_loss  n_params
           LR     0.914        0.008              0.832     0.837          0.979     0.356   2094422

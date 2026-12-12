@@ -3,8 +3,6 @@ from torch import nn
 from typing import cast
 
 from config import N_CLASSES
-from transforms import Standardize, AvgPoolFlatten
-from GravitySpyLoader import class_weights
 
 
 

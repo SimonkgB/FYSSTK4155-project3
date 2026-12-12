@@ -91,6 +91,21 @@ class Stacking():
         out[:, self.meta_model.classes_] = p
         return out
 
+    def cv_predict_proba(self, val: GlitchDataset, k: int = 5, seed: int = 2026):
+        """
+        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        For: Finding the premade cross-validation function in sklearn
+        """
+        from sklearn.base import clone
+        from sklearn.model_selection import StratifiedKFold, cross_val_predict
+        Z = self.meta_features(val)
+        y = val.y.numpy()
+        folds = StratifiedKFold(n_splits=k, shuffle=True, random_state=seed)
+        p = cross_val_predict(clone(self.meta_model), Z, y, cv=folds, method="predict_proba")
+        out = np.zeros((len(Z), N_CLASSES))
+        out[:, np.unique(y)] = p
+        return out
+
     def n_params(self):
         meta = self.meta_model
         total = int(np.size(meta.coef_) + np.size(meta.intercept_))

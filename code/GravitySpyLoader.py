@@ -37,6 +37,8 @@ class GravitySpyData:
             return not blank.any()
         if self.config.blank_rule == "all":
             return not blank.all()
+        if self.config.blank_rule == "none":
+            return True
 
     def load(self) -> None:
         """Read all splits into memory as (N, 4, 140, 170).
