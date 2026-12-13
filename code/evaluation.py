@@ -74,30 +74,80 @@ class Metrics:
         return {"accuracy": acc, "accuracy_se": se, "balanced_accuracy": self.balanced_accuracy(),
                         "macro_f1": self.macro_f1(), "roc_auc_macro": self.roc_auc()["macro"], "log_loss": self.log_loss()}
 
-    def plot_confusion_matrix(self, ax=None, normalize: bool = True):
-        """Heat map of the confusion matrix"""
+
+    def plot_confusion_matrix(self, ax=None):
+        """Heat map of the confusion matrix
+        AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
+        for: asked if a command to adjust axis labels position, got: set_horizontalalignment
+        """
         import matplotlib.pyplot as plt
+        import matplotlib.patheffects as pe
+        import numpy as np
+
         if ax is None:
             _, ax = plt.subplots(figsize=(9, 8))
-        C = self.confusion_matrix(normalize)
-        counts = self.confusion_matrix(normalize=False)
+
+        counts = self.confusion_matrix(normalize=False).astype(float)
+        off_diagonal = counts[~np.eye(counts.shape[0], dtype=bool)]
+        threshold = 0.5 * off_diagonal.max()
+
         for i in self.labels:
             for j in self.labels:
-                if counts[i, j] == 0:
+                count = int(counts[i, j])
+                if count == 0:
                     continue
-                if C[i, j] > 0.5:
+
+                if i == j:
+                    color = "black"
+                elif count > threshold:
                     color = "white"
                 else:
                     color = "black"
-                ax.text(j, i, counts[i, j], ha="center", va="center", fontsize=7, color=color)
-        im = ax.imshow(C, cmap="Blues", vmin=0, vmax=1)
+
+                ax.text(
+                    j, i, count,
+                    ha="center", va="center",
+                    color=color,
+                    fontsize=14,
+                    path_effects=[
+                        pe.withStroke(linewidth=1, foreground=color)])
+
+        np.fill_diagonal(counts, np.nan)
+
+        cmap = plt.colormaps["YlGnBu"].copy()
+        cmap.set_bad("white")
+
+        im = ax.imshow(counts, cmap=cmap)
+
         ax.grid(False)
-        ax.set_xticks(self.labels, self.class_names, rotation=90, fontsize=12)
-        ax.set_yticks(self.labels, self.class_names, fontsize=12)
-        ax.set_xlabel("Predicted class")
-        ax.set_ylabel("True class")
-        ax.figure.colorbar(im, ax=ax)
+        ax.set_xticks(np.arange(len(self.labels) + 1) - 0.5, minor=True)
+        ax.set_yticks(np.arange(len(self.labels) + 1) - 0.5, minor=True)
+        ax.grid(which="minor", color="lightgray", linestyle="-", linewidth=1)
+        ax.tick_params(which="minor", bottom=False, left=False)
+
+        class_names = [name.replace("_", " ") for name in self.class_names]
+        ax.set_xticks(self.labels, class_names, rotation=90, fontsize=14)
+        ax.set_yticks(self.labels, class_names, fontsize=14)
+
+
+        ax.set_xlabel("Predicted class", rotation=90, fontsize=16)
+        ax.set_ylabel("True class", rotation=0, fontsize = 16)
+
+        ax.xaxis.set_label_coords(-0.01, -0.04)
+        #ax.yaxis.set_label_coords(-0.255, -0.035)  # bot
+        ax.yaxis.set_label_coords(-0.255, 1)    # top
+
+        ax.xaxis.label.set_horizontalalignment("right")
+        ax.yaxis.label.set_horizontalalignment("left")
+        # Colorbar: move closer to the plot
+        cbar = ax.figure.colorbar(
+            im,
+            ax=ax,
+            pad=0.01,
+            fraction=0.046)
+
         return ax
+
 
     def plot_roc(self, ax=None, per_class: bool = True, label: str = ""):
         """ Plot both one v all or several models in one plot."""

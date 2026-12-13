@@ -78,6 +78,7 @@ GRIDS = {
     "cnn": {"lr": [1e-4, 1e-3], "weight_decay": [0.0, 1e-4],
             "channels": [(16, 32, 64), (32, 64, 128)], "dropout": [0.0, 0.3]},
 }
+
 STEM = {"lr": f"lr{P}", "ffnn": f"ffnn{P}", "rf": f"rf{P}", "gb": f"gb{P}", "cnn": "cnn"}
 
 # seconds per fit: the took lines in data/run.log divided by the number of fits in that search
