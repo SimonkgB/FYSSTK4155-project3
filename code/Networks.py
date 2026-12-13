@@ -7,10 +7,6 @@ from config import N_CLASSES
 
 
 
-
-
-
-
 ACTIVATIONS: dict[str, type[nn.Module]] = {
     "relu": nn.ReLU,
     "leaky_relu": nn.LeakyReLU,
@@ -135,13 +131,3 @@ class MultiViewCNN(nn.Module):
             feats.append(branch(x[:, v:v + 1]))
         z = torch.cat(feats, dim=1)
         return self.head(z)
-
-
-if __name__ == "__main__":
-    # model = FFNN( n_features=1000, hidden=(256, 128, 64), activation="relu", n_classes=5)
-    # print("FFNN model inspection")
-    # print(model)
-    print("single CNN model inspection")
-    model = CNN(in_channels=1, channels=(16, 32, 64), activation="relu", dropout=0.3, n_classes=N_CLASSES)
-    print(model)
-

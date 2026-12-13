@@ -129,27 +129,3 @@ def build_datasets(data, flat: bool, pool: int = 4):
         out.append(GlitchDataset(x, raw[s][1]))
     return tuple(out)
 
-
-
-
-
-
-if __name__=="__main__":
-    conf = Config(views=("0.5", "1.0", "4.0"))
-    load_data = GravitySpyData(conf)
-    load_data.load()
-    images, labels = load_data.split("train")
-    print("events with different gains between windows and therefore removed from the set: ")
-    print(load_data.blank_report())
-    print(images.shape, images.dtype)   # (5457, 3, 140, 170) float32
-    print(labels.shape, labels.dtype)   # (5457,) int64
-    train, val, test = build_datasets(load_data, flat=True, pool=conf.pool)
-    if False:
-        import matplotlib.pyplot as plt
-
-        for i in range(images.shape[0]):
-            plt.figure()
-            plt.imshow(images[i,2,:,:])
-            plt.colorbar()
-            plt.savefig(f"{i}_3.png")
-

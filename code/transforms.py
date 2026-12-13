@@ -1,12 +1,3 @@
-
-# the func in the test example for log res VVVVV
-#standardise func
-# if we pool aswell as flatten
-# AAAAAAAA DONE
-
-# different augmentations like time shifts and gaussian noise to freq
-
-
 import torch
 import torch.nn.functional as tnF
 
@@ -33,3 +24,6 @@ class AvgPoolFlatten:
 
     def __call__(self, x: torch.Tensor) -> torch.Tensor:
         return tnF.avg_pool2d(x, self.k).flatten(1)
+
+
+# We dont haev time to do augmentations for time shift and freq gaussian noise :/
