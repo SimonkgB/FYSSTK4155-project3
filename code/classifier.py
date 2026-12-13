@@ -63,7 +63,7 @@ class Trainer:
 
     def fit(self, model: nn.Module, train: GlitchDataset, val: GlitchDataset | None = None) -> nn.Module:
         """this is actual full loop with val
-        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
         for: deepcopy of state_dict(), without it the "best" weights kept updating
         """
         w = self.class_weights
@@ -176,7 +176,7 @@ class SklearnClassifier():
 
     def n_params(self):
         """
-        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
         # used for: gave the idea of using 'if hasattr', could also easily just define some new
         variable, but this is nice and generalise
         """

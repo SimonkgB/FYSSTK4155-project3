@@ -1,5 +1,5 @@
 """
-AI used: UiO GPT: Qwen 3.8 (Alibaba)
+AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
 for: replaced all the relative paths that was originally just the file name, but
 it added RESULTS/ infront,
 later update: used the same ai to move the weights into data/processed/ and
@@ -103,7 +103,7 @@ n_flat = train_f.x.shape[1]
 
 def build_lr(params, seed=config.seed):
     """
-    AI used: UiO GPT: Qwen 3.8 (alibaba)
+    AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
     for: dataclasses.replace, a modified copy of config instead of changing it in place
     """
     set_seed(seed)
@@ -125,7 +125,7 @@ def build_rf(params, seed=config.seed):
 
 def build_gb(params, seed=config.seed):
     """
-    AI used: Open AI chatgpt (i couldnt find the name of the free version model)
+    AI used: Open AI chatgpt (i couldnt find the name of the free version model, it litteraly doesnt say anywhere :/)
     for what: aparantly using classweight there are huge computational costs
     description from the ai: With class weights, sklearn 1.9 passes per-sample weights into the binning step.
     -It then computes a weighted percentile for each of the 5880 features, and that is extremely slow.
@@ -197,7 +197,7 @@ def train_cnn_seed(which, seed, x_tr, y_tr, x_va, y_va, params):
     """one CNN (which = window index) or the multi-view CNN (which = "mv") with another seed. Runs in its
     own worker process, the data comes in as numpy arrays so joblib can share them between the workers,
     idk if this makes sense but it works
-    AI used: UiO GPT: Qwen 3.8 (alibaba)
+    AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
     for: joblib Parallel to train the seeds in parallel, and limiting torch threads per worker
     """
     torch.set_num_threads(6)   # 20 workers share the 128 cores of the node
@@ -260,7 +260,7 @@ if RUN_TREES:
 
 if RUN_GB:
     # HistGB uses OpenMP threads torch.set_num_threads does not "do" them
-    # AI used: UiO GPT: Qwen 3.8 (alibaba)
+    # AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
     # for: finding threadpoolctl to limit the OpenMP threads of HistGB
     with threadpool_limits(limits=THREADS["gb"], user_api="openmp"):
         run_search("gb", train_f, val_f)

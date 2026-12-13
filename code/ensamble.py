@@ -86,7 +86,7 @@ class Stacking():
 
     def cv_predict_proba(self, val: GlitchDataset, k: int = 5, seed: int = 2026):
         """
-        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
         For: Finding the premade cross-validation function in sklearn
         """
         from sklearn.base import clone

@@ -181,7 +181,7 @@ def bootstrap_intervals(samples: pd.DataFrame, point: pd.Series, ref: str) -> pd
 def mcnemar(y: np.ndarray, preds: dict[str, np.ndarray], against: list[str]) -> pd.DataFrame:
     """McNemar test of every model against each model in against an exact binomial test on the samples
     where only one of the two is right
-    AI used: UiO GPT: Qwen 3.8 (alibaba)
+    AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
     for: finding scipy's binomtest for the exact test
     """
     from scipy.stats import binomtest
@@ -236,7 +236,7 @@ class HyperparameterSearch:
     def _norm(v) -> str:
         """One string per hyperparameter value, the same before and after a csv round trip
         (20 and 20.0 -> '20.0', None and NaN -> 'None', (128,) and '(128,)' -> '(128,)').
-        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
         for: why resumed searches re-ran finished grid points (csv reads ints as floats, None as NaN)
         """
         if v is None or (isinstance(v, float) and np.isnan(v)):
@@ -270,7 +270,7 @@ class HyperparameterSearch:
         # AI used: GPT-OSS120B on UiO GPT
         # for what: when defining row, it proposed using the double asterisk operator for both
         #   params and summary to pass all arguments
-        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
         for: os.replace via a .tmp file, so a killed job doesnt leave half a csv
         """
         y_val = val.y.numpy()
