@@ -131,6 +131,94 @@ class Metrics:
         ax.legend(fontsize=6, ncol=2, **legend_style)
         return ax
 
+    def reliability(self, bins: np.ndarray, min_count: int = 10) -> tuple[list, list]:
+        """mean confidence (largest predicted probability) and fraction correct per confidence bin
+        """
+        conf = self.proba.max(axis=1)
+        correct = self.y_pred == self.y_true
+        which = np.digitize(conf, bins[1:-1])
+        x, frac = [], []
+        for b in range(len(bins) - 1):
+            if (which == b).sum() >= min_count:
+                x.append(conf[which == b].mean())
+                frac.append(correct[which == b].mean())
+        return x, frac
+
+
+def balanced_accuracy(y: np.ndarray, pred: np.ndarray) -> float:
+    """mean recall over the classes present in y
+    this is same as Metrics.balanced_accuracy, from labels only"""
+    recalls = []
+    for k in np.unique(y):
+        recalls.append(np.mean(pred[y == k] == k))
+    return np.mean(recalls)
+
+
+def paired_bootstrap(y: np.ndarray, preds: dict[str, np.ndarray], n: int = 1000, seed: int = 2026) -> dict[str, pd.DataFrame]:
+    """macro-F1 and balanced accuracy of every model on n resamples of the test set, the same resamples
+    for all models so differences between models are paired. One DataFrame (resample x model) per score"""
+    rng = np.random.default_rng(seed)
+    boot = {"macro_f1": {}, "balanced_accuracy": {}}
+    for score in boot:
+        for name in preds:
+            boot[score][name] = []
+    for _ in range(n):
+        idx = rng.integers(0, len(y), len(y))
+        y_b = y[idx]
+        present = np.unique(y_b)   # a rare class can drop out of a resample, only score the classes present
+        for name, pred in preds.items():
+            p_b = pred[idx]
+            boot["macro_f1"][name].append(f1_score(y_b, p_b, labels=present, average="macro", zero_division=0))
+            boot["balanced_accuracy"][name].append(balanced_accuracy(y_b, p_b))
+    return {score: pd.DataFrame(values) for score, values in boot.items()}
+
+
+def bootstrap_intervals(samples: pd.DataFrame, point: pd.Series, ref: str) -> pd.DataFrame:
+    """95 % percentile intervals of a score, and of its paired difference to the reference model"""
+    diff = samples.sub(samples[ref], axis=0)
+    return pd.DataFrame({point.name: point, "lo": samples.quantile(0.025), "hi": samples.quantile(0.975),
+                         "diff": point - point[ref],
+                         "diff_lo": diff.quantile(0.025), "diff_hi": diff.quantile(0.975)})
+
+
+def mcnemar(y: np.ndarray, preds: dict[str, np.ndarray], against: list[str]) -> pd.DataFrame:
+    """McNemar test of every model against each model in against an exact binomial test on the samples
+    where only one of the two is right"""
+    from scipy.stats import binomtest
+    rows = []
+    for other in against:
+        right_other = preds[other] == y
+        for name, pred in preds.items():
+            if name == other:
+                continue
+            right = pred == y
+            only_model = int((right & ~right_other).sum())
+            only_other = int((~right & right_other).sum())
+            p = binomtest(only_model, only_model + only_other).pvalue
+            rows.append({"model": name, "against": other, "only_model_right": only_model,
+                         "only_other_right": only_other, "p_value": p})
+    return pd.DataFrame(rows)
+
+
+def plot_class_heatmap(values: pd.DataFrame, support: pd.Series, label: str, vmin: float):
+    """per-class score of every model, the classes labelled with their support"""
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(10, 10))
+    im = ax.imshow(values.values, cmap="viridis", vmin=vmin, vmax=1)
+    ax.grid(False)
+    ax.set_xticks(range(len(values.columns)), values.columns, rotation=90)
+    names = []
+    for c in values.index:
+        names.append(f"{c} ({support[c]})")
+    ax.set_yticks(range(len(values.index)), names)
+    for i in range(values.shape[0]):
+        for j in range(values.shape[1]):
+            v = values.values[i, j]
+            color = "black" if (v - vmin) / (1 - vmin) > 0.6 else "white"
+            ax.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=7, color=color)
+    fig.colorbar(im, ax=ax, label=label)
+    return ax
+
 
 
 
@@ -154,6 +242,25 @@ class HyperparameterSearch:
             return repr(float(v))
         except (TypeError, ValueError):
             return str(v)
+
+    def _grid_values(self, row: dict) -> dict:
+        """the hyperparameters of a csv row as the grid's own values (a tuple, not the csv text '(128,)')"""
+        params = {}
+        for k in self.grid:
+            params[k] = row.get(k)
+            for v in self.grid[k]:
+                if k in row and self._norm(v) == self._norm(row[k]):
+                    params[k] = v
+        return params
+
+    def best_from_csv(self, csv_path) -> dict:
+        """the best grid point of a finished search, without fitting anything"""
+        rows = pd.read_csv(csv_path)
+        if self.score == "log_loss":
+            best = rows.loc[rows[self.score].idxmin()]
+        else:
+            best = rows.loc[rows[self.score].idxmax()]
+        return self._grid_values(best.to_dict())
 
     def run(self, train: GlitchDataset, val: GlitchDataset, csv_path=None, model_path=None) -> dict:
         """Fit every combination, record score and training time. then returns the best
@@ -185,13 +292,7 @@ class HyperparameterSearch:
             for row in self.results:
                 if sign * row[self.score] > best:
                     best = sign * row[self.score]
-                    # give back the grid's own values (a tuple, not the csv text '(128,)')
-                    self.best_params = {}
-                    for k in keys:
-                        self.best_params[k] = row.get(k)
-                        for v in self.grid[k]:
-                            if k in row and self._norm(v) == self._norm(row[k]):
-                                self.best_params[k] = v
+                    self.best_params = self._grid_values(row)
             print(f"{csv_path}: {len(self.results)} earlier runs, best {self.score} = {sign * best:.3}")
         done = {combo_key(row) for row in self.results}
 
@@ -251,7 +352,7 @@ class HyperparameterSearch:
         for i in range(len(table.index)):
             for j in range(len(table.columns)):
                 ax.text(j, i, f"{table.values[i, j]:.3f}", ha="center", va="center", color="white")
-        ax.figure.colorbar(im, ax=ax, label=f"validation {self.score}")
+        ax.figure.colorbar(im, ax=ax, label=f"validation {self.score.replace('_', '-')}")
         return ax
 
 
