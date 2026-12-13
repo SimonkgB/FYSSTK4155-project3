@@ -108,6 +108,8 @@ class MultiViewCNN(nn.Module):
     having b.head as the identity func means that this cnn doesnt compute a final output,
     but instead outputs the features themselves for the four windows from the last layer, then concatenating them
     and feeding them to a final linear layer that takes all 4 windows feature maps, then does the classification
+    AI used: UiO GPT: Qwen 3.8 (alibaba)
+    for: nn.Identity as head, to reuse the CNN as a feature extractor
     """
     def __init__(self, n_views: int = 4, channels: tuple[int, ...] = (16, 32, 64),
                 activation: str = "relu", dropout: float = 0.3, n_classes: int = N_CLASSES):

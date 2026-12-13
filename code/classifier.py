@@ -62,7 +62,10 @@ class Trainer:
         return total / n, correct / n
 
     def fit(self, model: nn.Module, train: GlitchDataset, val: GlitchDataset | None = None) -> nn.Module:
-        """this is actual full loop with val"""
+        """this is actual full loop with val
+        AI used: UiO GPT: Qwen 3.8 (alibaba)
+        for: deepcopy of state_dict(), without it the "best" weights kept updating
+        """
         w = self.class_weights
         self.loss_fn = nn.CrossEntropyLoss(weight=w)
         self.optimizer = self.make_optimizer(model)

@@ -102,6 +102,10 @@ n_flat = train_f.x.shape[1]
 
 
 def build_lr(params, seed=config.seed):
+    """
+    AI used: UiO GPT: Qwen 3.8 (alibaba)
+    for: dataclasses.replace, a modified copy of config instead of changing it in place
+    """
     set_seed(seed)
     cfg = replace(config, seed=seed, **params)
     return TorchClassifier(LogisticRegressionNet(n_flat), Trainer(cfg, class_weights=w), name=f"LR {params}")
@@ -192,7 +196,10 @@ def fit_and_save(model, train, val, file, folder=PROCESSED):
 def train_cnn_seed(which, seed, x_tr, y_tr, x_va, y_va, params):
     """one CNN (which = window index) or the multi-view CNN (which = "mv") with another seed. Runs in its
     own worker process, the data comes in as numpy arrays so joblib can share them between the workers,
-    idk if this makes sense but it works"""
+    idk if this makes sense but it works
+    AI used: UiO GPT: Qwen 3.8 (alibaba)
+    for: joblib Parallel to train the seeds in parallel, and limiting torch threads per worker
+    """
     torch.set_num_threads(6)   # 20 workers share the 128 cores of the node
     train = GlitchDataset(torch.tensor(x_tr), y_tr)
     val = GlitchDataset(torch.tensor(x_va), y_va)
@@ -253,6 +260,8 @@ if RUN_TREES:
 
 if RUN_GB:
     # HistGB uses OpenMP threads torch.set_num_threads does not "do" them
+    # AI used: UiO GPT: Qwen 3.8 (alibaba)
+    # for: finding threadpoolctl to limit the OpenMP threads of HistGB
     with threadpool_limits(limits=THREADS["gb"], user_api="openmp"):
         run_search("gb", train_f, val_f)
 
