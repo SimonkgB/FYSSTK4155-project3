@@ -1,0 +1,160 @@
+# Note:
+# running FFNN on the node with 400 cores and 1.5TB mem it is SUPER slow, sooooooooooooooo.
+# we need to figure out a balancing for all runns :/
+# wile the FFNN was super slow on the node
+# rf took 4.92 s vs 43.2 s (max iter 10) so very good for it
+# it seems like gb runs on ~1 core, so node is .... hmm
+
+
+
+
+
+"""
+
+
+
+
+# final testings:
+
+❯ python3 code/main.py
+[ 229   59   41 1267   41  220  195  496  360  435  315   97   55   13
+  314  184  306  237   73  284   29  207]
+tensor([ 1.0832,  4.2042,  6.0499,  0.1958,  6.0499,  1.1275,  1.2720,  0.5001,
+         0.6890,  0.5702,  0.7874,  2.5572,  4.5099, 19.0804,  0.7900,  1.3481,
+         0.8106,  1.0466,  3.3979,  0.8734,  8.5533,  1.1983])
+       model  accuracy  accuracy_se  balanced_accuracy  macro_f1  roc_auc_macro  log_loss  n_params  train_time_s
+          LR     0.913        0.008              0.832     0.824          0.978     0.366    129382        14.320
+        FFNN     0.930        0.008              0.868     0.872          0.995     0.236   1541270        24.500
+          RF     0.920        0.008              0.870     0.854          0.996     0.521     87702        18.312
+      HistGB     0.929        0.008              0.841     0.857          0.994     0.255     55498       203.000
+   CNN 0.5 s     0.882        0.009              0.898     0.831          0.990     0.478     95734      2362.500
+   CNN 1.0 s     0.920        0.008              0.923     0.870          0.995     0.329     95734      2362.500
+   CNN 2.0 s     0.916        0.008              0.904     0.842          0.994     0.334     95734      2362.500
+   CNN 4.0 s     0.905        0.009              0.902     0.861          0.993     0.391     95734      2362.500
+MultiViewCNN     0.928        0.008              0.936     0.874          0.998     0.267    382870      7275.000
+  softvoting     0.931        0.007              0.930     0.881          0.995     0.338    382936      9450.000
+    stacking     0.945        0.007              0.939     0.916          0.998     0.231    384894      9450.000
+
+              macro_f1     lo     hi   diff  diff_lo  diff_hi
+LR               0.824  0.777  0.860  0.000    0.000    0.000
+FFNN             0.872  0.819  0.905  0.048    0.018    0.075
+RF               0.854  0.816  0.885  0.030   -0.021    0.080
+HistGB           0.857  0.801  0.891  0.032   -0.007    0.066
+CNN 0.5 s        0.831  0.800  0.866  0.006   -0.035    0.056
+CNN 1.0 s        0.870  0.842  0.906  0.046    0.005    0.091
+CNN 2.0 s        0.842  0.807  0.880  0.018   -0.030    0.068
+CNN 4.0 s        0.861  0.827  0.887  0.037   -0.006    0.086
+MultiViewCNN     0.874  0.848  0.910  0.050    0.010    0.098
+softvoting       0.881  0.854  0.915  0.057    0.016    0.107
+stacking         0.916  0.885  0.944  0.092    0.049    0.142
+
+              balanced_accuracy     lo     hi   diff  diff_lo  diff_hi
+LR                        0.832  0.792  0.873  0.000    0.000    0.000
+FFNN                      0.868  0.826  0.910  0.036    0.011    0.064
+RF                        0.870  0.843  0.897  0.038   -0.010    0.082
+HistGB                    0.841  0.800  0.886  0.009   -0.019    0.039
+CNN 0.5 s                 0.898  0.875  0.917  0.066    0.017    0.110
+CNN 1.0 s                 0.923  0.898  0.944  0.091    0.044    0.134
+CNN 2.0 s                 0.904  0.877  0.928  0.072    0.022    0.119
+CNN 4.0 s                 0.902  0.874  0.923  0.069    0.023    0.113
+MultiViewCNN              0.936  0.917  0.953  0.104    0.060    0.146
+softvoting                0.930  0.909  0.949  0.098    0.050    0.142
+stacking                  0.939  0.914  0.958  0.106    0.062    0.150
+       model  against  only_model_right  only_other_right  p_value
+        FFNN       LR                32                12   0.0037
+          RF       LR                44                35   0.3682
+      HistGB       LR                51                32   0.0475
+   CNN 0.5 s       LR                54                89   0.0043
+   CNN 1.0 s       LR                58                49   0.4394
+   CNN 2.0 s       LR                58                54   0.7770
+   CNN 4.0 s       LR                58                67   0.4744
+MultiViewCNN       LR                64                46   0.1046
+  softvoting       LR                61                40   0.0460
+    stacking       LR                70                33   0.0003
+          LR stacking                33                70   0.0003
+        FFNN stacking                38                55   0.0966
+          RF stacking                37                65   0.0072
+      HistGB stacking                40                58   0.0854
+   CNN 0.5 s stacking                14                86   0.0000
+   CNN 1.0 s stacking                14                42   0.0002
+   CNN 2.0 s stacking                16                49   0.0001
+   CNN 4.0 s stacking                16                62   0.0000
+
+
+
+# test how including the removed samples change the results
+        Accuracy and macro-F1
+model	       trained filtered/   trained filtered/      trained with fucked/    trained with fucked/
+                tested filtered  tested with fucked      tested with fucked	        tested filtered
+                   (current)        (canonical test)
+stacking	    0.945 / 0.916	    0.927 / 0.893	        0.931 / 0.891	    0.946 / 0.916
+MultiViewCNN	0.928 / 0.874	    0.913 / 0.864	        0.931 / 0.888	    0.934 / 0.900
+FFNN	        0.930 / 0.872	    0.913 / 0.844	        0.931 / 0.866	    0.933 / 0.878
+CNN 1.0 s	    0.920 / 0.870	    0.905 / 0.860	        0.899 / 0.814	    0.901 / 0.814
+LR	            0.913 / 0.824	    0.897 / 0.803	        0.906 / 0.813	    0.908 / 0.822
+
+
+
+
+
+
+
+❯ python3 code/main.py
+       model  accuracy  accuracy_se  balanced_accuracy  macro_f1  roc_auc_macro  log_loss  n_params
+          LR     0.914        0.008              0.832     0.837          0.979     0.356   2094422
+        FFNN     0.943        0.007              0.868     0.875          0.994     0.246  12188566
+          RF     0.917        0.008              0.837     0.842          0.997     0.512    465562
+      HistGB     0.907        0.009              0.784     0.781          0.989     0.403    140086
+   CNN 0.5 s     0.850        0.011              0.865     0.784          0.988     0.623     24838
+   CNN 1.0 s     0.895        0.009              0.888     0.822          0.992     0.459     24838
+   CNN 2.0 s     0.892        0.009              0.879     0.803          0.990     0.467     24838
+   CNN 4.0 s     0.859        0.010              0.857     0.788          0.990     0.552     24838
+MultiViewCNN     0.935        0.007              0.933     0.887          0.997     0.241     99286
+  softvoting     0.907        0.009              0.898     0.831          0.992     0.476     99352
+    stacking     0.935        0.007              0.896     0.875          0.998     0.296    101310
+"""
+
+
+
+
+
+# all these work
+# took the separated examples and moved them together
+"""
+❯ python3 main.py
+epoch 1: train loss 1.26, val loss 6.7, val acc 0.183
+LR {'accuracy': 0.1829787234042553, 'accuracy_se': 0.011279712920203973, 'balanced_accuracy': 0.14483595925529621, 'macro_f1': 0.04553705780592579, 'roc_auc_macro': 0.5718819830859408, 'log_loss': 6.003959655761719}
+epoch 1: train loss 1.26, val loss 6.7, val acc 0.183
+[1/2] {'lr': 0.001}  macro_f1 = 0.0455)
+epoch 1: train loss 0.656, val loss 39.4, val acc 0.303
+[2/2] {'lr': 0.01}  macro_f1 = 0.0838)
+search best: {'lr': 0.01}
+0.001 0.04553705780592579
+0.01 0.08383014619262391
+epoch 1: train loss 1.24, val loss 6.22, val acc 0.193
+FFNN {'accuracy': 0.19319148936170213, 'accuracy_se': 0.011517555067084647, 'balanced_accuracy': 0.16573937011893217, 'macro_f1':0.0463053983516618, 'roc_auc_macro': 0.5929763440427761, 'log_loss': 5.742383003234863}
+epoch 1: train loss 2.91, val loss 3.11, val acc 0.0111
+CNN 0.5 {'accuracy': 0.011063829787234043, 'accuracy_se': 0.0030515320822635202, 'balanced_accuracy': 0.040373230673938214, 'macro_f1': 0.00746853837783911, 'roc_auc_macro': 0.5786849251150876, 'log_loss': 3.103379726409912}
+epoch 1: train loss 2.78, val loss 3.1, val acc 0.0774
+CNN 1.0 {'accuracy': 0.0774468085106383, 'accuracy_se': 0.007797915726007752, 'balanced_accuracy': 0.0877236358531979, 'macro_f1': 0.022022704733963533, 'roc_auc_macro': 0.5539490375733622, 'log_loss': 3.0825724601745605}
+epoch 1: train loss 2.61, val loss 3.09, val acc 0.0136
+CNN 2.0 {'accuracy': 0.013617021276595745, 'accuracy_se': 0.003380997965243019, 'balanced_accuracy': 0.04595222295952223, 'macro_f1': 0.0026362408926945535, 'roc_auc_macro': 0.5179924658778952, 'log_loss': 3.0695176124572754}
+epoch 1: train loss 2.82, val loss 3.06, val acc 0.0477
+CNN 4.0 {'accuracy': 0.04765957446808511, 'accuracy_se': 0.006215159191032647, 'balanced_accuracy': 0.08989406039095481, 'macro_f1': 0.015935401778663136, 'roc_auc_macro': 0.5621518667276676, 'log_loss': 3.0448625087738037}
+epoch 1: train loss 1.68, val loss 3.11, val acc 0.24
+MultiViewCNN {'accuracy': 0.24, 'accuracy_se': 0.012459295427639216, 'balanced_accuracy': 0.1121433311214333, 'macro_f1': 0.03367155219856488, 'roc_auc_macro': 0.5218772837843585, 'log_loss': 3.0511107444763184}
+soft voting {'accuracy': 0.07659574468085106, 'accuracy_se': 0.007758527858695817, 'balanced_accuracy': 0.06374419376244193, 'macro_f1': 0.01526628370223984, 'roc_auc_macro': 0.5511317591335954,'log_loss': 3.066321849822998}
+[[1.   0.09 0.06 0.01]
+ [0.09 1.   0.38 0.11]
+ [0.06 0.38 1.   0.42]
+ [0.01 0.11 0.42 1.  ]]
+stacking {'accuracy': 0.5651063829787234, 'accuracy_se': 0.014462310780179346, 'balanced_accuracy': 0.5316285010930716, 'macro_f1': 0.44870027085396486, 'roc_auc_macro': 0.9281809031037301, 'log_loss': 1.8973648772184877} n_params 101310
+
+
+# Forest and gradb
+RF {'accuracy': 0.2919148936170213, 'accuracy_se': 0.013263310087208003, 'balanced_accuracy': 0.18165228931652289, 'macro_f1': 0.06956975485353269, 'roc_auc_macro': 0.5890359533669538, 'log_loss': 19.566564767229266} n_params 652
+HistGB {'accuracy': 0.2902127659574468, 'accuracy_se': 0.013240470404730035, 'balanced_accuracy': 0.18055875303007732, 'macro_f1': 0.0565916417809157, 'roc_auc_macro': 0.5880900706540237, 'log_loss': 19.663215363405026} n_params 664
+# well that was shite.
+It was super slow (as expected), bet since this already is a small test with 500 train spect. we def have to use the nodes and do
+som parallelising
+"""

@@ -55,6 +55,8 @@ RUN_CNN = False
 RUN_MULTIVIEW = False
 RUN_CNN_LONG = False
 RUN_ENSEMBLES = False
+RUN_SEEDS = False   # the flat models refitted with other seeds at their selected hyperparameters
+RUN_CNN_SEEDS = False   # the CNNs and multi-view CNN with other seeds (in parallel), then scored with the ensembles
 RUN_TEST = True
 RUN_REMOVED = False
 RUN_PLOTS = True
@@ -202,7 +204,7 @@ if RUN_CNN_SEARCH:
 
 # the final CNNs (all four windows and the multi-view CNN) use the best settings of the CNN search,
 # read from its csv so this also works when the search ran in an earlier job
-if RUN_CNN or RUN_MULTIVIEW or RUN_CNN_LONG:
+if RUN_CNN or RUN_MULTIVIEW or RUN_CNN_LONG or RUN_CNN_SEEDS:
     import ast
     search_csv = PROCESSED / "search_cnn.csv"
     if not search_csv.exists():
@@ -274,6 +276,148 @@ if RUN_ENSEMBLES:
     print("stacking (in-sample on val)", Metrics(y_va, stack.predict_proba(val_i)).summary(), "n_params", stack.n_params())
     print("stacking (5-fold CV on val)", Metrics(y_va, stack.cv_predict_proba(val_i)).summary())
     joblib.dump(stack, PROCESSED / "stacking.joblib")
+
+
+if RUN_SEEDS:
+    # the flat models refitted at their selected hyperparameters with different seeds (initial weights and
+    # batch order for LR/FFNN, bootstrap and feature draws for RF, the internal early stopping split for HistGB),
+    # the spread over seeds is the part of the uncertainty that comes from training, not from the test sample
+    import ast
+    seeds = [2026, 1, 2, 3, 4]   # 2026 is the seed of the reported models
+
+    def best(name):
+        """the row of a search csv with the highest validation macro-F1"""
+        rows = pd.read_csv(PROCESSED / f"search_{name}.csv")
+        return rows.loc[rows["macro_f1"].idxmax()]
+
+    def depth(v):
+        """max_depth is NaN in the csv when it was None"""
+        if pd.isna(v):
+            return None
+        return int(v)
+
+    b_lr, b_ffnn, b_rf, b_gb = best(f"lr{P}"), best(f"ffnn{P}"), best(f"rf{P}"), best(f"gb{P}")
+    max_features = b_rf["max_features"]
+    if max_features != "sqrt":
+        max_features = float(max_features)
+    gb_limit = threadpool_limits(limits=THREADS["gb"], user_api="openmp")
+
+    def build_seeded(name, seed):
+        """one of the four flat models at its selected hyperparameters, built after seeding, the torch weights are drawn when the network is created"""
+        set_seed(seed)
+        if name == "LR":
+            cfg = replace(config, seed=seed, lr=float(b_lr["lr"]), weight_decay=float(b_lr["weight_decay"]))
+            return TorchClassifier(LogisticRegressionNet(train_f.x.shape[1]), Trainer(cfg, class_weights=w), name="LR")
+        if name == "FFNN":
+            cfg = replace(config, seed=seed, lr=float(b_ffnn["lr"]), weight_decay=float(b_ffnn["weight_decay"]))
+            net = FFNN(train_f.x.shape[1], hidden=ast.literal_eval(b_ffnn["hidden"]),
+                       activation=b_ffnn["activation"], n_classes=N_CLASSES)
+            return TorchClassifier(net, Trainer(cfg, class_weights=w), name="FFNN")
+        if name == "RF":
+            est = RandomForestClassifier(n_estimators=int(b_rf["n_estimators"]), max_depth=depth(b_rf["max_depth"]),
+                                         max_features=max_features, min_samples_leaf=int(b_rf["min_samples_leaf"]),
+                                         class_weight="balanced", n_jobs=THREADS["rf"], random_state=seed)
+            return SklearnClassifier(est, name="RF")
+        est = HistGradientBoostingClassifier(learning_rate=float(b_gb["learning_rate"]), max_depth=depth(b_gb["max_depth"]),
+                                             max_iter=200, early_stopping=True, l2_regularization=1.0,
+                                             random_state=seed, class_weight="balanced")
+        return SklearnClassifier(est, name="HistGB")
+
+    rows = []
+    for seed in seeds:
+        t_seed_0 = time.time()
+        for name in ["LR", "FFNN", "RF", "HistGB"]:
+            if name in ("LR", "FFNN"):
+                torch.set_num_threads(THREADS[name.lower()])
+            model = build_seeded(name, seed)
+            model.fit(train_f, val_f)
+            for split, d in [("val", val_f), ("test", test_f)]:
+                m = Metrics(d.y.numpy(), model.predict_proba(d))
+                rows.append({"model": name, "seed": seed, "split": split, **m.summary()})
+        print(f"seed {seed} took {time.time() - t_seed_0:.0f} s", flush=True)
+    gb_limit.restore_original_limits()
+
+    seed_table = pd.DataFrame(rows)
+    seed_table.to_csv(PROCESSED / "seeds.csv", index=False)
+    # mean and standard deviation over the seeds, to set next to the bootstrap intervals from the test sample
+    spread = seed_table.groupby(["model", "split"])[["accuracy", "balanced_accuracy", "macro_f1", "log_loss"]].agg(["mean", "std"])
+    spread.to_csv(PROCESSED / "seeds_spread.csv")
+    print(spread.round(3).to_string())
+
+
+SEED_DIR = PROCESSED / "seeds"
+CNN_SEEDS = [2026, 1, 2, 3, 4]   # 2026 are the reported models, the others are trained by RUN_CNN_SEEDS
+
+
+def train_cnn_seed(which, seed, x_tr, y_tr, x_va, y_va, w, cnn_params, cnn_config, out_dir):
+    """One CNN (which = window index) or the multi-view CNN (which = "mv") with another seed, the same
+    settings as the reported model. Runs in its own worker process, so the data comes in as numpy arrays."""
+    torch.set_num_threads(6)   # 20 workers share the 128 cores of the node
+    t0 = time.time()
+    train = GlitchDataset(torch.tensor(x_tr), y_tr)
+    val = GlitchDataset(torch.tensor(x_va), y_va)
+    set_seed(seed)
+    if which == "mv":
+        net = MultiViewCNN(n_views=4, channels=cnn_params["channels"], dropout=cnn_params["dropout"])
+        file = f"multiview_seed{seed}"
+    else:
+        net = CNN(in_channels=1, channels=cnn_params["channels"], dropout=cnn_params["dropout"])
+        file = f"cnn_{DURATIONS[which]}_seed{seed}"
+    model = TorchClassifier(net, Trainer(replace(cnn_config, seed=seed), class_weights=w), name=file)
+    model.fit(train, val)
+    joblib.dump(model, out_dir / f"{file}.joblib")
+    pd.DataFrame(model.trainer.history).to_csv(out_dir / f"history_{file}.csv", index=False)
+    return f"{file} took {time.time() - t0:.0f} s"
+
+
+if RUN_CNN_SEEDS:
+    # the four CNNs and the multi-view CNN refitted with the other seeds (initial weights, dropout masks,
+    # batch order), all trainings in parallel, then every seed is scored together with its ensembles
+    from joblib import Parallel, delayed
+    SEED_DIR.mkdir(parents=True, exist_ok=True)
+    x_tr, x_va = train_i.x.numpy(), val_i.x.numpy()
+    y_tr, y_va_np = train_i.y.numpy(), val_i.y.numpy()
+    jobs = []
+    for seed in CNN_SEEDS[1:]:
+        jobs.append(delayed(train_cnn_seed)("mv", seed, x_tr, y_tr, x_va, y_va_np, w, cnn_params, cnn_config, SEED_DIR))
+        for v in range(4):
+            jobs.append(delayed(train_cnn_seed)(v, seed, x_tr[:, v:v + 1], y_tr, x_va[:, v:v + 1], y_va_np,
+                                                w, cnn_params, cnn_config, SEED_DIR))
+    for line in Parallel(n_jobs=len(jobs))(jobs):
+        print(line, flush=True)
+
+    # the four CNNs, the multi-view CNN, soft voting and stacking of every seed on val and test,
+    # the ensembles of a seed are built from that seed's four CNNs
+    torch.set_num_threads(THREADS["cnn"])
+    rows = []
+    for seed in CNN_SEEDS:
+        members, models = [], []
+        for v in range(4):
+            if seed == 2026:
+                cnn = joblib.load(PROCESSED / f"cnn_{DURATIONS[v]}.joblib")
+            else:
+                cnn = joblib.load(SEED_DIR / f"cnn_{DURATIONS[v]}_seed{seed}.joblib")
+            members.append(cnn)
+            models.append((f"CNN {DURATIONS[v]} s", cnn, v))
+        if seed == 2026:
+            mv = joblib.load(PROCESSED / "multiview.joblib")
+        else:
+            mv = joblib.load(SEED_DIR / f"multiview_seed{seed}.joblib")
+        models.append(("MultiViewCNN", mv, None))
+        models.append(("softvoting", SoftVoting(members, views=[0, 1, 2, 3]), None))
+        models.append(("stacking", Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i), None))
+
+        for name, model, v in models:
+            for split, d in [("val", val_i), ("test", test_i)]:
+                m = Metrics(d.y.numpy(), model.predict_proba(member_data(d, v)))
+                rows.append({"model": name, "seed": seed, "split": split, **m.summary()})
+        print(f"seed {seed} scored", flush=True)
+
+    seed_table = pd.DataFrame(rows)
+    seed_table.to_csv(PROCESSED / "seeds_cnn.csv", index=False)
+    spread = seed_table.groupby(["model", "split"])[["accuracy", "balanced_accuracy", "macro_f1", "log_loss"]].agg(["mean", "std"])
+    spread.to_csv(PROCESSED / "seeds_cnn_spread.csv")
+    print(spread.round(3).to_string())
 
 
 
