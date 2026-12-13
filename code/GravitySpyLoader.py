@@ -15,7 +15,7 @@ class GravitySpyData:
         self.classes: list[str] = []
         self.mean: np.ndarray | None = None
         self.std: np.ndarray | None = None
-        self.data: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}  # given split gives cuts: (images, labels, ids)
+        self.data: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # given split gives cuts: (images, labels)
         self.removed: list[tuple[str, str, str]] = []  # (class, split, id) of dropped blank samples
 
     @staticmethod
@@ -58,7 +58,6 @@ class GravitySpyData:
             for split in ("train", "validation", "test"):
                 images = []
                 labels = []
-                ids = []
                 for y, cls in enumerate(self.classes):
                     g = f[cls][split]
                     for eid in sorted(g):
@@ -71,10 +70,8 @@ class GravitySpyData:
                             continue
                         images.append(single_event_all_views[idx])
                         labels.append(y)
-                        ids.append(eid)
                 self.data[split] = (np.stack(images).astype(np.float32),
-                                    np.array(labels,dtype=np.int64),
-                                    np.array(ids))
+                                    np.array(labels,dtype=np.int64))
                 # this returns a tuple with th first idx being the all events split into each event
                 # where each event has 4 views and each view has 140x170 pixels.
                 # The second idx is the type of event observed as a number between 0 and 21, a "blip" or "No_glitch" etc
@@ -82,8 +79,7 @@ class GravitySpyData:
 
 
     def split(self, name: str) -> tuple[np.ndarray, np.ndarray]:
-        images, labels, _ = self.data[name]
-        return images, labels
+        return self.data[name]
 
     def blank_report(self):
         """Number of removed blank samples per class and split (for the report)"""
@@ -95,19 +91,15 @@ class GravitySpyData:
 
 
 class GlitchDataset(Dataset):
-    def __init__(self, x: torch.Tensor, y, transform=None):
+    def __init__(self, x: torch.Tensor, y):
         self.x = x
         self.y = torch.as_tensor(y, dtype=torch.long)
-        self.transform = transform
 
     def __len__(self) -> int:
         return len(self.y)
 
     def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor]:
-        x = self.x[i]
-        if self.transform is not None:
-            x = self.transform(x)
-        return x, self.y[i]
+        return self.x[i], self.y[i]
 
     def numpy(self) -> tuple[np.ndarray, np.ndarray]:
         return self.x.flatten(1).numpy(), self.y.numpy()
@@ -120,7 +112,7 @@ def class_weights(y: np.ndarray, n_classes: int = N_CLASSES) -> torch.Tensor:
 
 
 
-def build_datasets(data, flat: bool, pool: int = 4, train_transform=None):
+def build_datasets(data, flat: bool, pool: int = 4):
     """Only need to read h5 file once, contruct
     Train/validation/test GlitchDatasets from a loaded GravitySpyData."""
     splits = ("train", "validation", "test")
@@ -134,12 +126,7 @@ def build_datasets(data, flat: bool, pool: int = 4, train_transform=None):
         x = scaler(torch.from_numpy(raw[s][0]))
         if flat:
             x = pool_flat(x)
-        # for future when we willaugment the training data only
-        if s=="train":
-            innp = train_transform
-        else:
-            innp = None
-        out.append(GlitchDataset(x, raw[s][1], innp))
+        out.append(GlitchDataset(x, raw[s][1]))
     return tuple(out)
 
 

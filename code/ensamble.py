@@ -19,11 +19,8 @@ def member_data(data: GlitchDataset, view) -> GlitchDataset:
 
 class SoftVoting():
     """Average of the predicted probabilities of several classifiers"""
-    def __init__(self, members, weights = None, views = None):
+    def __init__(self, members, views = None):
         self.members = members
-        if weights is None:
-            weights = [1.0] * len(members)
-        self.weights = np.asarray(weights, dtype=float) / np.sum(weights)
         self.views: list[int | None] = [None] * len(members)
         if views is not None:
             self.views = list(views)
@@ -37,11 +34,7 @@ class SoftVoting():
         return probas
 
     def predict_proba(self, data):
-        probas = self.member_probas(data)
-        out = np.zeros_like(probas[0])
-        for w, p in zip(self.weights, probas):
-            out += w * p
-        return out
+        return np.mean(self.member_probas(data), axis=0)
 
     def n_params(self):
         total = 0

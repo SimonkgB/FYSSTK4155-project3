@@ -13,11 +13,10 @@ from GravitySpyLoader import GlitchDataset
 
 
 class Trainer:
-    def __init__(self, config: Config, class_weights: torch.Tensor | None = None, optimizer: str = "adam", patience: int = 10):
+    def __init__(self, config: Config, class_weights: torch.Tensor | None = None, patience: int = 10):
         # tried to rewrite the example func in Networks.py to a class for propper testing, no longer a pofc
         self.config = config
         self.class_weights = class_weights
-        self.optimizer_name = optimizer
         self.history: dict[str, list[float]] = {"train_loss": [], "val_loss": [], "val_acc": []}
         self.best_epoch = 0
         self.loss_fn: nn.Module = nn.CrossEntropyLoss()
@@ -28,14 +27,7 @@ class Trainer:
         p = model.parameters()
         lr = self.config.lr
         wd = self.config.weight_decay
-        if self.optimizer_name == "sgd":
-            return torch.optim.SGD(p, lr=lr, weight_decay=wd)
-        if self.optimizer_name == "sgd_momentum":
-            return torch.optim.SGD(p, lr=lr, momentum=0.9, weight_decay=wd)
-        if self.optimizer_name == "rmsprop":
-            return torch.optim.RMSprop(p, lr=lr, weight_decay=wd)
-        if self.optimizer_name == "adam":
-            return torch.optim.Adam(p, lr=lr, weight_decay=wd)
+        return torch.optim.Adam(p, lr=lr, weight_decay=wd)
 
     def train_epoch(self, model: nn.Module, loader) -> float:
         """One run over the training data"""
@@ -84,10 +76,6 @@ class Trainer:
         for epoch in range(1, self.config.epochs + 1):
             tr_loss = self.train_epoch(model, train_loader)
             self.history["train_loss"].append(tr_loss)
-            if False:
-                print(f"epoch {epoch}: train loss {tr_loss:.3}")
-
-
             va_loss, va_acc = self.evaluate(model, val_loader)
             self.history["val_loss"].append(va_loss)
             self.history["val_acc"].append(va_acc)
@@ -203,9 +191,6 @@ class SklearnClassifier():
             for t in np.ravel(est.estimators_):
                 est_sum += t.tree_.node_count
             return int(est_sum)
-        if hasattr(est, "get_booster"):# XGBoost
-            return len(est.get_booster().trees_to_dataframe())
-        # place hodler add more stuff here :)
 
 # hasattr returns true if named object has the following attribute
 

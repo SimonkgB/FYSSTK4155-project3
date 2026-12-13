@@ -24,7 +24,6 @@ ACTIVATIONS: dict[str, type[nn.Module]] = {
 def make_activation(name: str, **kwargs): # feed as many at a time as you want, i hope :|
     return ACTIVATIONS[name](**kwargs)
 
-import numpy as np
 class LogisticRegressionNet(nn.Module):
     def __init__(self, n_features: int, n_classes: int=N_CLASSES):
         super().__init__()
@@ -135,31 +134,6 @@ class MultiViewCNN(nn.Module):
         z = torch.cat(feats, dim=1)
         return self.head(z)
 
-
-class SoftVotingCNN(nn.Module):
-    def __init__(self, n_views:int = 4, n_classes: int = N_CLASSES):
-        super().__init__()
-        self.n_views = n_views
-        lis_branches = []
-        for _ in range(n_views):
-            lis_branches.append(CNN(in_channels=1,n_classes=n_classes))
-        self.branches = nn.ModuleList(lis_branches)
-
-    def forward(self,x):
-        logits = []
-        for v,cnn in enumerate(self.branches):
-            logits.append(cnn(x[:,v:v+1]))
-        return torch.stack(logits,dim=1)
-
-    def predict_prob(self,x):
-        logits = self(x)
-        probabilities = torch.softmax(logits,dim=-1)
-        return probabilities.mean(dim=1)
-
-
-
-
-# next add 4 view softvoting?
 
 if __name__ == "__main__":
     # model = FFNN( n_features=1000, hidden=(256, 128, 64), activation="relu", n_classes=5)
