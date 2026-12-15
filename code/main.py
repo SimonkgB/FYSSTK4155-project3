@@ -14,6 +14,7 @@ from evaluation import (Metrics, HyperparameterSearch, paired_bootstrap, bootstr
 from ensamble import SoftVoting, Stacking, member_data
 from plot_style import plot_style, legend_style, markers
 
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -24,6 +25,7 @@ import numpy as np
 import pandas as pd
 import torch
 from joblib import Parallel, delayed
+from scipy.cluster.hierarchy import fcluster, linkage
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from threadpoolctl import threadpool_limits
@@ -37,19 +39,20 @@ RUN_FFNN = False
 RUN_TREES = False         # sklearn LR cross-check and the random forest search
 RUN_GB = False
 RUN_CNN_SEARCH = False    # on the 1.0 s window only
-RUN_CNN = False           # the four single-window CNNs at the best search setting
+RUN_CNN = False           # the four single-window CNNs at the best search setting (one after another)
 RUN_MULTIVIEW = False
-RUN_CNN_LONG = False      # the 1.0 s CNN with 120 instead of 60 epochs
 RUN_ENSEMBLES = False
 RUN_SEEDS = False         # the flat models refitted with other seeds at their selected hyperparameters
-RUN_CNN_SEEDS = False     # the CNNs and multi-view CNN with other seeds (in parallel), scored with their ensembles
+RUN_CNN_SEEDS = False     # the CNNs and multi-view CNN of every seed (in parallel), scored with their ensembles.
+                          # only models that are missing are trained
 RUN_TEST = True
 RUN_PLOTS = True
 
 # settings
 # threads per model, from the timing runs on owl31 (64 cores, bench/bench.log on the node):
 # the small torch nets gain nothing above 8, the CNNs little above 16, RF scales to all 64 cores,
-THREADS = {"lr": 8, "ffnn": 8, "rf": 64, "gb": 8, "cnn": 16}
+CORES = len(os.sched_getaffinity(0))
+THREADS = {"lr": 8, "ffnn": 8, "rf": min(64, CORES), "gb": 8, "cnn": min(16, CORES)}
 SEEDS = [2026, 1, 2, 3, 4]   # 2026 is the seed of the reported models
 
 RESULTS = Path("results")
@@ -58,38 +61,31 @@ SEED_DIR = PROCESSED / "seeds"
 for folder in (RESULTS, PROCESSED, SEED_DIR):
     folder.mkdir(parents=True, exist_ok=True)
 
-config = Config(views=DURATIONS, epochs=60)
-P = f"_pool{config.pool}"
+config = Config(views=DURATIONS)
 
-# hyperparameter grids, and the file-name stem of each search (search_{stem}.csv, {stem}.joblib)
 GRIDS = {
     # weight decay up to 1e-3 changed nothing (Adam rescales the small L2 term away), so the grid goes up to 1
     "lr": {"lr": [1e-6, 1e-5, 1e-4, 1e-3, 1e-2], "weight_decay": [0.0, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0]},
 
-    "ffnn": {"hidden": [(128,), (256,), (256, 128), (512, 256, 128)],
-             "activation": ["relu", "gelu", "tanh", "sigmoid"],
-             "lr": [1e-4, 1e-3], "weight_decay": [0.0, 1e-4]},
+    "ffnn": [{"hidden": [(128,), (256,), (256, 128), (512, 256, 128)],
+              "activation": ["relu", "gelu", "tanh", "sigmoid"],
+              "lr": [1e-4, 1e-3], "dropout": [0.0], "weight_decay": [0.0, 1e-4]},
+             {"hidden": [(256,), (256, 128), (512, 256, 128)], "activation": ["relu", "gelu"],
+              "lr": [1e-5, 3e-5, 1e-4, 3e-4], "dropout": [0.0, 0.3], "weight_decay": [0.0, 1e-2]}],
 
     "rf": {"n_estimators": [200, 500], "max_depth": [None, 20], "max_features": ["sqrt", 0.1],
            "min_samples_leaf": [1, 5]},
 
-    "gb": {"learning_rate": [0.05, 0.1], "max_depth": [None, 6]},
+    "gb": [{"learning_rate": [0.05, 0.1], "max_depth": [None, 6], "l2_regularization": [1.0],
+            "max_leaf_nodes": [31], "max_iter": [200]},
+           {"learning_rate": [0.05, 0.1], "max_depth": [None], "l2_regularization": [0.0, 1.0, 10.0],
+            "max_leaf_nodes": [15, 31, 63], "max_iter": [500]}],
 
-    "cnn": {"lr": [1e-4, 1e-3], "weight_decay": [0.0, 1e-4],
-            "channels": [(16, 32, 64), (32, 64, 128)], "dropout": [0.0, 0.3]},
+    "cnn": [{"lr": [1e-4, 1e-3], "weight_decay": [0.0, 1e-4],
+             "channels": [(16, 32, 64), (32, 64, 128)], "dropout": [0.0, 0.3]},
+            {"lr": [1e-4, 3e-4, 1e-3], "weight_decay": [0.0, 1e-2],
+             "channels": [(16, 32, 64), (32, 64, 128)], "dropout": [0.0, 0.3]}],
 }
-
-STEM = {"lr": f"lr{P}", "ffnn": f"ffnn{P}", "rf": f"rf{P}", "gb": f"gb{P}", "cnn": "cnn"}
-
-# seconds per fit: the took lines in data/run.log divided by the number of fits in that search
-# (LR 358 s / 25, FFNN 1568 s / 64, RF 293 s / 16, HistGB 812 s / 4, the four CNNs 9450 s / 4, multi-view 7275 s),
-# threads: LR, FFNN, HistGB 8, RF 64, CNNs 16. The ensembles cost the four CNNs, the meta-model takes seconds
-TRAIN_TIME = {"LR": 358 / 25, "FFNN": 1568 / 64, "RF": 293 / 16, "HistGB": 812 / 4,
-              "MultiViewCNN": 7275, "softvoting": 9450, "stacking": 9450,
-              "CNN 1.0 s long": 4928}   # the long run was on stjerne24, not owl31
-for d in DURATIONS:
-    TRAIN_TIME[f"CNN {d} s"] = 9450 / 4
-
 
 set_seed(config.seed)
 data = GravitySpyData(config)
@@ -115,7 +111,8 @@ def build_lr(params, seed=config.seed):
 def build_ffnn(params, seed=config.seed):
     set_seed(seed)
     cfg = replace(config, seed=seed, lr=params["lr"], weight_decay=params["weight_decay"])
-    net = FFNN(n_flat, hidden=params["hidden"], activation=params["activation"], n_classes=N_CLASSES)
+    net = FFNN(n_flat, hidden=params["hidden"], activation=params["activation"], n_classes=N_CLASSES,
+               dropout=params["dropout"])
     return TorchClassifier(net, Trainer(cfg, class_weights=w), name=f"FFNN {params}")
 
 
@@ -134,15 +131,14 @@ def build_gb(params, seed=config.seed):
     Did this fix the problem? YES absolutly, 1 iteration now takes 19s
     - new update: its only an issue in sklearn 1.9, so we downgraded to 1.8.0
     """
-    est = HistGradientBoostingClassifier(**params, max_iter=200, early_stopping=True, l2_regularization=1.0,
-                                         random_state=seed, class_weight="balanced")
+    est = HistGradientBoostingClassifier(**params, early_stopping=True, random_state=seed, class_weight="balanced")
     return SklearnClassifier(est, name=f"HistGB {params}")
 
 
-def build_cnn(params, seed=config.seed, epochs=config.epochs):
+def build_cnn(params, seed=config.seed):
     """single-window CNN"""
     set_seed(seed)
-    cfg = replace(config, seed=seed, epochs=epochs, lr=params["lr"], weight_decay=params["weight_decay"])
+    cfg = replace(config, seed=seed, lr=params["lr"], weight_decay=params["weight_decay"])
     net = CNN(in_channels=1, channels=params["channels"], dropout=params["dropout"])
     return TorchClassifier(net, Trainer(cfg, class_weights=w), name=f"CNN {params}")
 
@@ -159,17 +155,20 @@ BUILD = {"lr": build_lr, "ffnn": build_ffnn, "rf": build_rf, "gb": build_gb, "cn
 
 def save_history(model, file, folder=PROCESSED):
     """learning curve of a network (the trees have none)"""
-    trainer = getattr(model, "trainer", None)
-    if trainer is not None:
-        pd.DataFrame(trainer.history).to_csv(folder / f"history_{file}.csv", index=False)
+    if isinstance(model, TorchClassifier):
+        pd.DataFrame(model.trainer.history).to_csv(folder / f"history_{file}.csv", index=False)
 
 
 def run_search(name, train, val):
-    """the grid search of one model family, the best model and its learning curve are saved"""
+    """the grid search of one model family, the best model and its learning curve are saved.
+    The best model of the search is the final model, except for the CNN (the final CNNs are trained again)"""
     t0 = time.time()
-    model_file = "cnn_search_best" if name == "cnn" else STEM[name]
+    if name == "cnn":
+        model_file = "cnn_search_best"
+    else:
+        model_file = name
     search = HyperparameterSearch(BUILD[name], GRIDS[name])
-    search.run(train, val, PROCESSED / f"search_{STEM[name]}.csv", PROCESSED / f"{model_file}.joblib")
+    search.run(train, val, PROCESSED / f"search_{name}.csv", PROCESSED / f"{model_file}.joblib")
     model = search.best_model
     print(f"{name} best {search.best_params}:", Metrics(val.y.numpy(), model.predict_proba(val)).summary(),
           "n_params", model.n_params())
@@ -179,60 +178,78 @@ def run_search(name, train, val):
 
 def best_params(name):
     """the selected hyperparameters of a finished search"""
-    return HyperparameterSearch(BUILD[name], GRIDS[name]).best_from_csv(PROCESSED / f"search_{STEM[name]}.csv")
+    return HyperparameterSearch(BUILD[name], GRIDS[name]).best_from_csv(PROCESSED / f"search_{name}.csv")
+
+
+def first_grid_rows(name):
+    """the fits of a search that belong to its first grid, the one the model is selected from"""
+    search = HyperparameterSearch(BUILD[name], GRIDS[name])
+    rows = pd.read_csv(PROCESSED / f"search_{name}.csv")
+    keep = []
+    for row in rows.to_dict("records"):
+        keep.append(search._selectable(row))
+    return rows[keep]
 
 
 def fit_and_save(model, train, val, file, folder=PROCESSED):
     """fit one final model, save it and its learning curve"""
-    t0 = time.time()
+    t0, c0 = time.time(), time.process_time()
     model.fit(train, val)
+    model.cpu_time_s = time.process_time() - c0   # CPU time of all threads of this process, saved with the model
     print(file, Metrics(val.y.numpy(), model.predict_proba(val)).summary())
     joblib.dump(model, folder / f"{file}.joblib")
     save_history(model, file, folder)
-    line = f"{file} took {time.time() - t0:.0f} s"
+    line = f"{file} took {time.time() - t0:.0f} s wall, {model.cpu_time_s:.0f} s CPU"
     print(line, flush=True)
     return line
 
 
-def train_cnn_seed(which, seed, x_tr, y_tr, x_va, y_va, params):
-    """one CNN (which = window index) or the multi-view CNN (which = "mv") with another seed. Runs in its
+def cnn_file(which, seed):
+    if which == "mv":
+        name = "multiview"
+    else:
+        name = f"cnn_{DURATIONS[which]}"
+    if seed == config.seed:
+        return PROCESSED, name
+    return SEED_DIR, f"{name}_seed{seed}"
+
+
+def train_cnn_seed(which, seed, x_tr, y_tr, x_va, y_va, params, threads):
+    """one CNN (which = window index) or the multi-view CNN (which = "mv") of one seed. Runs in its
     own worker process, the data comes in as numpy arrays so joblib can share them between the workers,
     idk if this makes sense but it works
     AI used: UiO GPT: Kimi K2.6 (Moonshot AI)
     for: joblib Parallel to train the seeds in parallel, and limiting torch threads per worker
     """
-    torch.set_num_threads(6)   # 20 workers share the 128 cores of the node
+    torch.set_num_threads(threads)   # the workers share the cores of the node
     train = GlitchDataset(torch.tensor(x_tr), y_tr)
     val = GlitchDataset(torch.tensor(x_va), y_va)
-    if which == "mv":
-        return fit_and_save(build_multiview(params, seed), train, val, f"multiview_seed{seed}", SEED_DIR)
-    return fit_and_save(build_cnn(params, seed), train, val, f"cnn_{DURATIONS[which]}_seed{seed}", SEED_DIR)
+    folder, file = cnn_file(which, seed)
+    build = build_multiview if which == "mv" else build_cnn
+    return fit_and_save(build(params, seed), train, val, file, folder)
 
 
 def load_cnns(seed):
     """the four single-window CNNs and the multi-view CNN of one seed"""
-    if seed == config.seed:
-        folder, tag = PROCESSED, ""
-    else:
-        folder, tag = SEED_DIR, f"_seed{seed}"
-    members = []
-    for d in DURATIONS:
-        members.append(joblib.load(folder / f"cnn_{d}{tag}.joblib"))
-    return members, joblib.load(folder / f"multiview{tag}.joblib")
+    models = []
+    for which in [*range(len(DURATIONS)), "mv"]:
+        folder, file = cnn_file(which, seed)
+        models.append(joblib.load(folder / f"{file}.joblib"))
+    return models[:-1], models[-1]
 
 
-def score_seed(rows, name, seed, model, val, test, view=None):
-    """validation and test scores of one model of one seed, appended to rows"""
+def score_seed(rows, name, seed, model, val, test, cpu_time, view=None):
+    """validation and test scores of one model of one seed, and the CPU time of its fit, appended to rows"""
     for split, d in [("val", val), ("test", test)]:
         m = Metrics(d.y.numpy(), model.predict_proba(member_data(d, view)))
-        rows.append({"model": name, "seed": seed, "split": split, **m.summary()})
+        rows.append({"model": name, "seed": seed, "split": split, **m.summary(), "cpu_time_s": cpu_time})
 
 
 def save_spread(rows, file):
     """all seed runs, and their mean and standard deviation per model and split"""
     table = pd.DataFrame(rows)
     table.to_csv(PROCESSED / f"{file}.csv", index=False)
-    cols = ["accuracy", "balanced_accuracy", "macro_f1", "log_loss"]
+    cols = ["accuracy", "balanced_accuracy", "macro_f1", "log_loss", "cpu_time_s"]
     spread = table.groupby(["model", "split"])[cols].agg(["mean", "std"])
     spread.to_csv(PROCESSED / f"{file}_spread.csv")
     print(spread.round(3).to_string())
@@ -272,7 +289,7 @@ if RUN_CNN_SEARCH:
 
 
 # all CNNs use the best setting of the CNN search, read from its csv so the search can be from an earlier job
-if RUN_CNN or RUN_MULTIVIEW or RUN_CNN_LONG or RUN_CNN_SEEDS:
+if RUN_CNN or RUN_MULTIVIEW or RUN_CNN_SEEDS:
     cnn_params = best_params("cnn")
     print("final CNNs use", cnn_params)
     torch.set_num_threads(THREADS["cnn"])
@@ -280,10 +297,6 @@ if RUN_CNN or RUN_MULTIVIEW or RUN_CNN_LONG or RUN_CNN_SEEDS:
 if RUN_CNN:
     for v, d in enumerate(DURATIONS):
         fit_and_save(build_cnn(cnn_params), member_data(train_i, v), member_data(val_i, v), f"cnn_{d}")
-
-if RUN_CNN_LONG:
-    # the CNNs are capped at 60 epochs, this checks whether 120 helps (it hardly does)
-    fit_and_save(build_cnn(cnn_params, epochs=120), member_data(train_i, 1), member_data(val_i, 1), "cnn_1.0_long")
 
 if RUN_MULTIVIEW:
     fit_and_save(build_multiview(cnn_params), train_i, val_i, "multiview")
@@ -311,22 +324,34 @@ if RUN_SEEDS:
                 if name in ("lr", "ffnn"):
                     torch.set_num_threads(THREADS[name])
                 model = BUILD[name](best_params(name), seed)
+                c0 = time.process_time()
                 model.fit(train_f, val_f)
-                score_seed(rows, label, seed, model, val_f, test_f)
+                model.cpu_time_s = time.process_time() - c0
+                score_seed(rows, label, seed, model, val_f, test_f, model.cpu_time_s)
             print(f"seed {seed} took {time.time() - t0:.0f} s", flush=True)
     save_spread(rows, "seeds")
 
 if RUN_CNN_SEEDS:
-    # all 20 trainings in parallel
+    # every model that is not saved yet, all in parallel
     x_tr, x_va = train_i.x.numpy(), val_i.x.numpy()
     y_tr = train_i.y.numpy()
+    todo = []
+    for seed in SEEDS:
+        for which in ["mv", *range(len(DURATIONS))]:
+            folder, file = cnn_file(which, seed)
+            if not (folder / f"{file}.joblib").exists():
+                todo.append((which, seed))
+
+    per_job = max(1, CORES // max(1, len(todo)))
     jobs = []
-    for seed in SEEDS[1:]:
-        jobs.append(delayed(train_cnn_seed)("mv", seed, x_tr, y_tr, x_va, y_va, cnn_params))
-        for v in range(4):
-            jobs.append(delayed(train_cnn_seed)(v, seed, x_tr[:, v:v + 1], y_tr, x_va[:, v:v + 1], y_va, cnn_params))
-    for line in Parallel(n_jobs=len(jobs))(jobs):
-        print(line, flush=True)
+    for which, seed in todo:
+        views = slice(None) if which == "mv" else slice(which, which + 1)
+        jobs.append(delayed(train_cnn_seed)(which, seed, x_tr[:, views], y_tr, x_va[:, views], y_va, cnn_params,
+                                            per_job))
+    print(f"training {len(jobs)} models with {per_job} threads each", flush=True)
+    if jobs:
+        for line in Parallel(n_jobs=len(jobs))(jobs):
+            print(line, flush=True)
 
     # all seed scored together with the soft voting and stacking of its own four CNNs
     torch.set_num_threads(THREADS["cnn"])
@@ -334,10 +359,16 @@ if RUN_CNN_SEEDS:
     for seed in SEEDS:
         members, mv = load_cnns(seed)
         for v, d in enumerate(DURATIONS):
-            score_seed(rows, f"CNN {d} s", seed, members[v], val_i, test_i, v)
-        score_seed(rows, "MultiViewCNN", seed, mv, val_i, test_i)
-        score_seed(rows, "softvoting", seed, SoftVoting(members, views=[0, 1, 2, 3]), val_i, test_i)
-        score_seed(rows, "stacking", seed, Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i), val_i, test_i)
+            score_seed(rows, f"CNN {d} s", seed, members[v], val_i, test_i, members[v].cpu_time_s, view=v)
+        score_seed(rows, "MultiViewCNN", seed, mv, val_i, test_i, mv.cpu_time_s)
+        # the ensembles cost their four members, the stacking also its meta-model
+        member_cpu = 0
+        for m in members:
+            member_cpu += m.cpu_time_s
+        score_seed(rows, "softvoting", seed, SoftVoting(members, views=[0, 1, 2, 3]), val_i, test_i, cpu_time=member_cpu)
+        c0 = time.process_time()
+        stack = Stacking(members, views=[0, 1, 2, 3]).fit(train_i, val_i)
+        score_seed(rows, "stacking", seed, stack, val_i, test_i, cpu_time=member_cpu + time.process_time() - c0)
         print(f"seed {seed} scored", flush=True)
     save_spread(rows, "seeds_cnn")
 
@@ -345,17 +376,19 @@ if RUN_CNN_SEEDS:
 if RUN_TEST:
     torch.set_num_threads(THREADS["cnn"])
     members, mv = load_cnns(config.seed)
-    test_models = [("LR", joblib.load(PROCESSED / f"lr{P}.joblib"), test_f),
-                   ("FFNN", joblib.load(PROCESSED / f"ffnn{P}.joblib"), test_f),
-                   ("RF", joblib.load(PROCESSED / f"rf{P}.joblib"), test_f),
-                   ("HistGB", joblib.load(PROCESSED / f"gb{P}.joblib"), test_f)]
+    test_models = [("LR", joblib.load(PROCESSED / "lr.joblib"), test_f),
+                   ("FFNN", joblib.load(PROCESSED / "ffnn.joblib"), test_f),
+                   ("RF", joblib.load(PROCESSED / "rf.joblib"), test_f),
+                   ("HistGB", joblib.load(PROCESSED / "gb.joblib"), test_f)]
     for v, d in enumerate(DURATIONS):
         test_models.append((f"CNN {d} s", members[v], member_data(test_i, v)))
     test_models.append(("MultiViewCNN", mv, test_i))
     test_models.append(("softvoting", SoftVoting(members, views=[0, 1, 2, 3]), test_i))
     test_models.append(("stacking", joblib.load(PROCESSED / "stacking.joblib"), test_i))
-    if (PROCESSED / "cnn_1.0_long.joblib").exists():
-        test_models.append(("CNN 1.0 s long", joblib.load(PROCESSED / "cnn_1.0_long.joblib"), member_data(test_i, 1)))
+
+    seeds = pd.concat([pd.read_csv(PROCESSED / "seeds.csv"), pd.read_csv(PROCESSED / "seeds_cnn.csv")])
+    seeds = seeds[seeds["split"] == "test"]
+    cpu_time = seeds[seeds["seed"] == config.seed].set_index("model")["cpu_time_s"]
 
     # scores per-class reports confusion matrices
     rows = []
@@ -363,7 +396,8 @@ if RUN_TEST:
     for name, model, test_data in test_models:
         m = Metrics(y_te, model.predict_proba(test_data), data.classes)
         metrics[name] = m
-        rows.append({"model": name, **m.summary(), "n_params": model.n_params(), "train_time_s": TRAIN_TIME[name]})
+        rows.append({"model": name, **m.summary(), "n_params": model.n_params(),
+                     "cpu_time_s": cpu_time[name]})
         file_name = name.replace(" ", "_")
         m.per_class_report().to_csv(PROCESSED / f"per_class_{file_name}.csv")
         ax = m.plot_confusion_matrix()
@@ -429,11 +463,11 @@ if RUN_TEST:
     print(mc.round(4).to_string(index=False))
 
     # cost against test macro-F1, mean and standard deviation over the seeds
-    seeds = pd.concat([pd.read_csv(PROCESSED / "seeds.csv"), pd.read_csv(PROCESSED / "seeds_cnn.csv")])
-    f1_seeds = seeds[seeds["split"] == "test"].groupby("model")["macro_f1"].agg(["mean", "std"])
+    by_model = seeds.groupby("model")
+    f1_seeds = by_model["macro_f1"].agg(["mean", "std"]).join(by_model["cpu_time_s"].mean().rename("cpu_mean"))
     cost = t.join(f1_seeds, how="inner")
     fig, axes = plt.subplots(1, 2, figsize=(12, 5), sharey=True)
-    for ax, col, xlabel in zip(axes, ["train_time_s", "n_params"], ["training time per fit [s]", "number of parameters"]):
+    for ax, col, xlabel in zip(axes, ["cpu_mean", "n_params"], ["CPU time per fit, mean over the seeds [s]", "number of parameters"]):
         ax.errorbar(cost[col], cost["mean"], yerr=cost["std"], fmt="o", capsize=3)
         for name in cost.index:
             ax.annotate(name, (cost.loc[name, col], cost.loc[name, "mean"]), textcoords="offset points",
@@ -468,16 +502,25 @@ if RUN_TEST:
     save_fig("misclassified_multiview")
 
     # random forest feature importances, back on the pooled image grid
-    rf = joblib.load(PROCESSED / f"rf{P}.joblib")
+    rf = joblib.load(PROCESSED / "rf.joblib")
     height = test_i.x.shape[2] // config.pool
     width = test_i.x.shape[3] // config.pool
-    imp = rf.estimator.feature_importances_.reshape(len(DURATIONS), height, width)
-    fig, axes = plt.subplots(1, len(DURATIONS), figsize=(14, 3))
-    for v, ax in enumerate(axes):
-        im = ax.imshow(imp[v], cmap="magma", vmin=0, vmax=imp.max(), aspect="auto")
-        ax.set_title(f"{DURATIONS[v]} s")
-        ax.axis("off")
-    fig.colorbar(im, ax=axes, label="impurity importance")
+    imp = 100 * rf.estimator.feature_importances_.reshape(len(DURATIONS), height, width)
+    f_edges = np.geomspace(10, 2048, height + 1)
+    fig, axes = plt.subplots(1, len(DURATIONS), figsize=(7, 2.3), sharey=True,
+                             gridspec_kw=dict(wspace=0.04, left=0.08, right=0.88, bottom=0.2, top=0.86))
+    for v, (ax, d) in enumerate(zip(axes, DURATIONS)):
+        t_edges = np.linspace(-float(d) / 2, float(d) / 2, width + 1)
+        mesh = ax.pcolormesh(t_edges, f_edges, imp[v][::-1], cmap="magma", vmin=0, vmax=imp.max(), rasterized=True)
+        ax.set_yscale("log")
+        ax.set_xticks([-0.4 * float(d), 0, 0.4 * float(d)])
+        ax.tick_params(labelsize=7, length=2, which="both", left=v == 0)
+        ax.set_title(f"{d} s, {imp[v].sum():.0f} % of total", fontsize=8)
+    fig.supxlabel("time relative to the event [s]", fontsize=9, y=0.05)
+    axes[0].set_ylabel("frequency [Hz]", fontsize=9)
+    cbar = fig.colorbar(mesh, cax=fig.add_axes([0.895, 0.2, 0.015, 0.66]))
+    cbar.set_label("importance [% of total]", fontsize=8)
+    cbar.ax.tick_params(labelsize=7)
     save_fig("rf_importance")
 
     # output of the first conv block of the 1 s CNN for one test image
@@ -485,17 +528,46 @@ if RUN_TEST:
     x = test_i.x[picks[0]:picks[0] + 1, 1:2]
     with torch.no_grad():
         maps = cnn.conv[0](x)[0]
-    n_cols = 9
-    n_rows = int(np.ceil((maps.shape[0] + 1) / n_cols))
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=(2.3 * n_cols, 2 * n_rows))
+        predicted = data.classes[int(cnn(x).argmax())]   # the class this CNN gives the event
+    true = data.classes[int(test_i.y[picks[0]])]
+
+
+    n_show = 7
+    flat = maps.reshape(maps.shape[0], -1).numpy()
+    corr = np.nan_to_num(np.corrcoef(flat), nan=0.0)
+    distance = 1 - corr[np.triu_indices(len(corr), 1)]
+    groups = fcluster(linkage(distance, method="average"), n_show, criterion="maxclust")
+    # from each group the filter most like the rest of its group (highest mean correlation within the group)
+    shown = []
+    for g in np.unique(groups):
+        members_g = np.flatnonzero(groups == g)
+        closeness = corr[members_g][:, members_g].mean(axis=1)
+        shown.append(members_g[np.argmax(closeness)])
+    # most active filter first
+    order = np.argsort([-flat[k].mean() for k in shown], kind="stable")
+    shown = [shown[i] for i in order]
+
+    n_cols = 4
+    n_rows = int(np.ceil((len(shown) + 1) / n_cols))
+    vmax = float(np.percentile(flat, 99.5))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(6.5, 1.25 * n_rows + 0.6),
+                             gridspec_kw=dict(wspace=0.03, hspace=0.04, left=0.01, right=0.99, bottom=0.2, top=0.92))
+    fig.suptitle(f"test event, true class: {true.replace('_', ' ')}, predicted by the 1.0 s CNN: "
+                 f"{predicted.replace('_', ' ')}", fontsize=9, y=0.985)
     axes = axes.ravel()
-    axes[0].imshow(x[0, 0], cmap="gray", aspect="auto")
-    axes[0].set_title("input")
-    for k in range(maps.shape[0]):
-        axes[k + 1].imshow(maps[k], cmap="viridis", aspect="auto")
-        axes[k + 1].set_title(f"filter {k}", fontsize=8)
+    panels = [("input", x[0, 0], dict(cmap="gray"))]
+    panels += [(f"filter {k}", maps[k], dict(cmap="viridis", vmin=0, vmax=vmax)) for k in shown]
+    images = []
+    for ax, (name, image, style) in zip(axes, panels):
+        images.append(ax.imshow(image, aspect="auto", **style))
+        ax.text(0.03, 0.95, name, transform=ax.transAxes, color="w", fontsize=7, va="top",
+                bbox=dict(facecolor="k", alpha=0.5, pad=1.2, linewidth=0))
     for ax in axes:
         ax.axis("off")
+    cbar = fig.colorbar(images[1], cax=fig.add_axes([0.25, 0.135, 0.5, 0.03]), orientation="horizontal", extend="max")
+    cbar.set_label("activation after the first convolutional block", fontsize=8)
+    cbar.ax.tick_params(labelsize=7)
+    print("feature maps shown:", shown, "groups:", [int((groups == groups[k]).sum()) for k in shown])
     save_fig("cnn_feature_maps")
 
     # error correlation between the four single-window CNNs (validation set)
@@ -538,9 +610,51 @@ if RUN_PLOTS:
         ax.axis("off")
     save_fig("examples_per_class")
 
+
+    # the most typical training event of six classes: the one closest to its class mean after standardising
+    rows = []
+    for cls in ["Blip", "Repeating_Blips", "Wandering_Line", "Low_Frequency_Burst", "Scratchy", "Paired_Doves"]:
+        x = images[labels == data.classes.index(cls)]
+        z = x.reshape(len(x), -1)
+        z = (z - z.mean(1, keepdims=True)) / z.std(1, keepdims=True)
+        rows.append((cls.replace("_", " "), x[np.argmax(z @ z.mean(0))]))
+
+    rows.append(("Extremely Loud, removed", data.load_event("Extremely_Loud", "train", "0sRCVYPu8R")))
+
+    f_edges = np.geomspace(10, 2048, 141)
+    fig, axes = plt.subplots(len(rows), len(DURATIONS), figsize=(7, 7.6),
+                             sharey=True, sharex="col",
+                             gridspec_kw=dict(wspace=0.02, hspace=0.025,
+                                    left=0.08, right=0.9, bottom=0.06, top=0.965))
+
+    for ax, d in zip(axes[0], DURATIONS):
+        ax.set_title(f"{d} s", fontsize=9)
+    for i, (name, views) in enumerate(rows):
+        for j, (ax, view, d) in enumerate(zip(axes[i], views, DURATIONS)):
+            half = float(d) / 2
+            mesh = ax.pcolormesh(np.linspace(-half, half, 171), f_edges, view[::-1], cmap="viridis", vmin=0, vmax=0.9,
+                                 rasterized=True)
+            ax.set_yscale("log")
+            ax.set_xticks([-0.8 * half, 0, 0.8 * half])
+            ax.tick_params(labelsize=7, length=2,
+                           which="both", left=j == 0,
+                           bottom=i == len(rows) - 1)
+        axes[i, 0].text(0.03, 0.95, name,
+                        transform=axes[i, 0].transAxes,
+                        color="w", fontsize=7.5,
+                        va="top",
+                        bbox=dict(facecolor="k", alpha=0.5, pad=1.5, linewidth=0))
+
+    fig.supxlabel("time relative to the event [s]", fontsize=9, y=0.01)
+    fig.supylabel("frequency [Hz]", fontsize=9, x=0.01)
+    cbar = fig.colorbar(mesh, cax=fig.add_axes([0.915, 0.3, 0.015, 0.4]))
+    cbar.set_label("normalised energy", fontsize=8)
+    cbar.ax.tick_params(labelsize=7)
+    save_fig("class_gallery")
+
     # LR search as curves, one line per weight decay
     # (for lr <= 1e-3 they lie on top of each other, weight decay this small does nothing)
-    lr_search = pd.read_csv(PROCESSED / f"search_lr{P}.csv")
+    lr_search = pd.read_csv(PROCESSED / "search_lr.csv")
     fig, ax = plt.subplots(figsize=(6, 4))
     for i, (wd, group) in enumerate(lr_search.groupby("weight_decay")):
         ax.plot(group["lr"], group["macro_f1"], marker=markers[i % len(markers)], label=f"$\\lambda$ = {wd:g}")
@@ -548,22 +662,22 @@ if RUN_PLOTS:
     ax.set_xlabel("learning rate")
     ax.set_ylabel("validation macro-F1")
     ax.legend(**legend_style)
-    save_fig(f"search_lr{P}")
+    save_fig("search_lr")
 
     # search heat maps, the values not shown on the axes are maximised over
-    heatmaps = [(f"ffnn{P}", "activation", "hidden", {"lr": 1e-4, "weight_decay": 0.0}),
-                (f"ffnn{P}", "activation", "hidden", {"lr": 1e-3, "weight_decay": 0.0}),
-                (f"rf{P}", "max_features", "min_samples_leaf", {}),
-                (f"gb{P}", "learning_rate", "max_depth", {}),
+    heatmaps = [("ffnn", "activation", "hidden", {"lr": 1e-4, "weight_decay": 0.0}),
+                ("ffnn", "activation", "hidden", {"lr": 1e-3, "weight_decay": 0.0}),
+                ("rf", "max_features", "min_samples_leaf", {}),
+                ("gb", "learning_rate", "max_depth", {}),
                 ("cnn", "lr", "weight_decay", {}),
                 ("cnn", "channels", "dropout", {"lr": 1e-3, "weight_decay": 1e-4})]
     names = {"lr": "learning rate", "weight_decay": "weight decay", "hidden": "hidden layers",
              "activation": "activation", "max_features": "max features", "min_samples_leaf": "min samples per leaf",
              "learning_rate": "learning rate", "max_depth": "max depth", "channels": "channels", "dropout": "dropout"}
-    models = {f"ffnn{P}": "FFNN", f"rf{P}": "RF", f"gb{P}": "HistGB", "cnn": "CNN 1.0 s"}
+    labels = {"lr": "LR", "ffnn": "FFNN", "rf": "RF", "gb": "HistGB", "cnn": "CNN 1.0 s"}
     for name, row, col, fixed in heatmaps:
-        search = HyperparameterSearch(None, {})
-        search.results = pd.read_csv(PROCESSED / f"search_{name}.csv").to_dict("records")
+        search = HyperparameterSearch(BUILD[name], GRIDS[name])
+        search.results = first_grid_rows(name).to_dict("records")
         ax = search.plot_heatmap(row, col, fixed=fixed)
         ax.set_xlabel(names[col])
         plt.setp(ax.get_xticklabels(), rotation=30, ha="right")
@@ -571,15 +685,27 @@ if RUN_PLOTS:
         tag = ""
         for k, v in fixed.items():
             tag += f"_{k}{v}"
-        title = models[name]
+        title = labels[name]
         if fixed:
             title += ", " + ", ".join(f"{names[k]} {v:g}" for k, v in fixed.items())
         ax.set_title(title)
         save_fig(f"heatmap_{name}{tag}")
 
+    # every search (its first grid) sorted from best to worst fit, rank scaled to [0, 1]
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    for (name, label), marker in zip(labels.items(), ["o", "s", "^", "D", "v"]):
+        f1 = np.sort(first_grid_rows(name)["macro_f1"].values)[::-1]   # best first
+        line = ax.plot(np.linspace(0, 1, len(f1)), f1, marker=marker, ms=4, label=f"{label} ({len(f1)} fits)")[0]
+        ax.fill_between([0, 1], f1[0] - 0.02, f1[0], color=line.get_color(), alpha=0.08, lw=0)
+    ax.set_ylim(0.75, None)
+    ax.set_xlabel("rank of the fit within its search (0 = best, 1 = worst)")
+    ax.set_ylabel("validation macro-F1")
+    ax.legend(fontsize=9, loc="lower left", **legend_style)
+    save_fig("search_ranked")
+
     # learning curves
     ax = None
-    for file, label in [(f"lr{P}", "LR"), (f"ffnn{P}", "FFNN"), ("multiview", "MultiViewCNN")]:
+    for file, label in [("lr", "LR"), ("ffnn", "FFNN"), ("multiview", "MultiViewCNN")]:
         ax = joblib.load(PROCESSED / f"{file}.joblib").trainer.plot_history(ax=ax, label=label)
     save_fig("history_lr_ffnn_multiview")
 
@@ -587,9 +713,3 @@ if RUN_PLOTS:
     for d in DURATIONS:
         ax = joblib.load(PROCESSED / f"cnn_{d}.joblib").trainer.plot_history(ax=ax, label=f"CNN {d} s")
     save_fig("history_cnn")
-
-    if (PROCESSED / "cnn_1.0_long.joblib").exists():
-        ax = joblib.load(PROCESSED / "cnn_1.0_long.joblib").trainer.plot_history(label="CNN 1.0 s")
-        ax.axvline(60, color="k", ls=":", lw=1)
-        ax.set_title("CNN 1.0 s")
-        save_fig("history_cnn_long")

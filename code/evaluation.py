@@ -9,6 +9,7 @@ from pathlib import Path
 from config import set_seed
 from plot_style import legend_style
 from GravitySpyLoader import GlitchDataset
+from classifier import TorchClassifier
 
 
 class Metrics:
@@ -254,7 +255,7 @@ def plot_class_heatmap(values: pd.DataFrame, support: pd.Series, label: str, vmi
     """per-class score of every model, the classes labelled with their support"""
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(10, 10))
-    im = ax.imshow(values.values, cmap="viridis", vmin=vmin, vmax=1)
+    im = ax.imshow(values.values, cmap="YlGnBu", vmin=vmin, vmax=1)
     ax.grid(False)
     ax.set_xticks(range(len(values.columns)), values.columns, rotation=90)
     names = []
@@ -264,7 +265,9 @@ def plot_class_heatmap(values: pd.DataFrame, support: pd.Series, label: str, vmi
     for i in range(values.shape[0]):
         for j in range(values.shape[1]):
             v = values.values[i, j]
-            color = "black" if (v - vmin) / (1 - vmin) > 0.6 else "white"
+            # text colour from the relative luminance of the cell colour itself, so it holds for any colour map
+            r, g, b, _ = im.cmap(im.norm(v))
+            color = "black" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 else "white"
             ax.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=7, color=color)
     fig.colorbar(im, ax=ax, label=label)
     return ax
@@ -273,9 +276,21 @@ def plot_class_heatmap(values: pd.DataFrame, support: pd.Series, label: str, vmi
 
 
 class HyperparameterSearch:
-    def __init__(self, build, grid: dict[str, list], score: str = "macro_f1", seed: int = 2026):
+    def __init__(self, build, grid: dict[str, list] | list[dict[str, list]], score: str = "macro_f1", seed: int = 2026):
+        """grid: one grid, or a list of grids that are searched together (every grid has the same keys).
+        The model is selected among the points of the first grid only, the later grids are fitted and
+        recorded but do not change the selection"""
         self.build = build
-        self.grid = grid
+        self.grids = grid if isinstance(grid, list) else [grid]
+        self.grid = {}   # every value a key takes in any of the grids
+        for g in self.grids:
+            for k, values in g.items():
+                if k not in self.grid:
+                    self.grid[k] = []
+                for v in values:
+                    if v not in self.grid[k]:
+                        self.grid[k].append(v)
+        self.first = {self._key(c) for c in self._combos(self.grids[0])}   # the points the model is selected from
         self.score = score
         self.seed = seed
         self.results: list[dict] = []
@@ -306,9 +321,21 @@ class HyperparameterSearch:
                     params[k] = v
         return params
 
+    @staticmethod
+    def _combos(grid: dict) -> list[dict]:
+        return [dict(zip(grid, values)) for values in itertools.product(*grid.values())]
+
+    def _key(self, row: dict) -> tuple:
+        return tuple(self._norm(row[k]) for k in self.grid)
+
+    def _selectable(self, row: dict) -> bool:
+        """True if the row is a point of the first grid, the one the model is selected from"""
+        return self._key(row) in self.first
+
     def best_from_csv(self, csv_path) -> dict:
         """the best grid point of a finished search, without fitting anything"""
         rows = pd.read_csv(csv_path)
+        rows = rows[[self._selectable(r) for r in rows.to_dict("records")]]
         if self.score == "log_loss":
             best = rows.loc[rows[self.score].idxmin()]
         else:
@@ -329,31 +356,27 @@ class HyperparameterSearch:
         else:
             sign = 1
 
-        keys = list(self.grid)
-        key = []
-        for k in keys:
-            key.append(self.grid[k])
-        combos = list(itertools.product(*key))
+        combos, seen = [], set()   # the points of every grid, each once
+        for g in self.grids:
+            for params in self._combos(g):
+                if self._key(params) not in seen:
+                    seen.add(self._key(params))
+                    combos.append(params)
         self.results, best = [], -np.inf
         self.best_params, self.best_model = None, None
-
-        def combo_key(row: dict) -> tuple:
-            # a column missing in an old csv never matches a new combination
-            return tuple(self._norm(row[k]) if k in row else "<missing>" for k in keys)
 
         # earlier runs
         if csv_path is not None and Path(csv_path).exists():
             self.results = pd.read_csv(csv_path).to_dict("records")
             for row in self.results:
-                if sign * row[self.score] > best:
+                if self._selectable(row) and sign * row[self.score] > best:
                     best = sign * row[self.score]
                     self.best_params = self._grid_values(row)
             print(f"{csv_path}: {len(self.results)} earlier runs, best {self.score} = {sign * best:.3}")
-        done = {combo_key(row) for row in self.results}
+        done = {self._key(row) for row in self.results}
 
-        for i, values in enumerate(combos, start=1):
-            params = dict(zip(keys, values))
-            if combo_key(params) in done:
+        for i, params in enumerate(combos, start=1):
+            if self._key(params) in done:
                 print(f"[{i}/{len(combos)}] {params} already in {csv_path}, skipped")
                 continue
             set_seed(self.seed)
@@ -362,15 +385,15 @@ class HyperparameterSearch:
             summary = Metrics(y_val, model.predict_proba(val)).summary()
 
             row = {**params, **summary, "n_params": model.n_params()}
-            trainer = getattr(model, "trainer", None)
-            if trainer is not None:
-                row["best_epoch"] = trainer.best_epoch
+            if isinstance(model, TorchClassifier):   # the trees have no epochs
+                row["best_epoch"] = model.trainer.best_epoch
+                row["epochs"] = model.trainer.config.epochs   # the epoch limit, to mark fits that never stopped early
             self.results.append(row)
-            done.add(combo_key(params))
+            done.add(self._key(params))
 
             print(f"[{i}/{len(combos)}] {params} {self.score} = {summary[self.score]:.3}")
 
-            if sign * summary[self.score] > best:
+            if self._selectable(params) and sign * summary[self.score] > best:
                 best, self.best_params, self.best_model = sign * summary[self.score], params, model
                 if model_path is not None:
                     joblib.dump(model, model_path)

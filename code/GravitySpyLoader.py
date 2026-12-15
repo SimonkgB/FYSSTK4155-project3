@@ -81,6 +81,11 @@ class GravitySpyData:
     def split(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         return self.data[name]
 
+    def load_event(self, cls: str, split: str, eid: str) -> np.ndarray:
+        """all four views (4, 140, 170) of one event straight from the file, also the removed blank ones"""
+        with h5py.File(self.config.h5_path, "r") as f:
+            return np.stack([f[cls][split][eid][f"{d}.png"][0] for d in DURATIONS])
+
     def blank_report(self):
         """Number of removed blank samples per class and split (for the report)"""
         import pandas as pd

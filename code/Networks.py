@@ -34,7 +34,7 @@ class LogisticRegressionNet(nn.Module):
 
 class FFNN(nn.Module):
     def __init__(self, n_features: int, hidden: tuple[int, ...],
-                 activation: str, n_classes: int):
+                 activation: str, n_classes: int, dropout: float = 0.0):
         super().__init__()
         layers: list[nn.Module] = []
         in_dim = n_features
@@ -42,7 +42,9 @@ class FFNN(nn.Module):
             layers.append(nn.Linear(in_dim, h))
             layers.append(make_activation(activation))
             in_dim = h
-        layers.append(nn.Linear(in_dim, n_classes))     # output logits no activation
+        if dropout > 0:
+            layers.append(nn.Dropout(dropout))
+        layers.append(nn.Linear(in_dim, n_classes))
         self.flatten = nn.Flatten()
         self.net = nn.Sequential(*layers)
 

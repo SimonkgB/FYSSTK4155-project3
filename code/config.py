@@ -32,7 +32,7 @@ class Config:
     pool: int = 4
     blank_rule: str = "any"
     batch_size: int = 64
-    epochs: int = 50
+    epochs: int = 1000
     lr: float = 1e-3
     weight_decay: float = 0.0
 
