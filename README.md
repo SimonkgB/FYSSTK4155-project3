@@ -67,6 +67,7 @@ Every stage saves its output, and later stages load it: models (`.joblib`) and t
 | `code/plot_style.py` | Plot style |
 | `requirements.txt` | Python packages with versions |
 | `dataset_proposal.md` | Our data set proposal |
+| `Report.pdf` | The project's report |
 
 ## Data and software
 
